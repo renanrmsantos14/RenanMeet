@@ -2,8 +2,8 @@
 
 - Nível: 2 (pedido amplo: identidade visual, todas as telas e desempenho)
 - Etapa: 7 de 7 QA e merge
-- Próximo passo: Renan testa o PR (Linux e, se possível, Windows) e decide o merge · com você
-- Branch e PR: t3/app-completo-logo-animacoes · #13 (rascunho)
+- Próximo passo: conferir no próximo build Windows (release.yml) o ícone do .exe, a bandeja e o carimbo de versão · com você
+- Branch e PR: t3/app-completo-logo-animacoes · #13 (merge pedido por Renan em 30/11/2026, antes do teste no Windows)
 - Protótipo: logo B, M feito de onda sonora (SVG em `assets/logo.svg`, a criar na tarefa 2)
 - Go: 30/11/2026 09:12 por Renan (card)
 - PROD: ainda não
