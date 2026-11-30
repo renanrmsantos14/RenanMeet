@@ -167,8 +167,13 @@ impl Player {
             let (read, from) = (r.file.stream_position().unwrap_or(0) & !1, r.from_byte);
             self.child = None;
             let Some(c) = &self.conv else { return Ok(()) };
+            if !status.is_some_and(|s| s.success()) {
+                // falhou (sem servidor de som, paplay caiu): para onde estava e avisa, em vez de pular ao fim
+                self.offset = read.max(from) as f64 / BYTES_PER_SEC as f64;
+                bail!("o áudio parou: o paplay terminou com erro");
+            }
             let more = !c.done() || read < c.bytes();
-            if status.map(|s| s.success()).unwrap_or(false) && read > from && more {
+            if read > from && more {
                 // alcançou o fim do que existia: continua dali quando houver mais
                 self.offset = read as f64 / BYTES_PER_SEC as f64;
                 self.waiting = true;
@@ -187,7 +192,8 @@ impl Player {
             self.offset = c.secs();
         } else if done || c.secs() >= self.offset + AHEAD_SECS {
             self.waiting = false;
-            let from_byte = (self.offset * BYTES_PER_SEC as f64) as u64 & !1;
+            // arredonda: offset vindo de `read / BYTES_PER_SEC` volta ao mesmo byte (truncar repetia uma amostra)
+            let from_byte = (self.offset * BYTES_PER_SEC as f64).round() as u64 & !1;
             let mut file = File::open(&c.raw)?;
             file.seek(SeekFrom::Start(from_byte))?;
             let child = spawn_player(file.try_clone()?)?;

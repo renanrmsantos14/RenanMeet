@@ -304,12 +304,14 @@ component EmptyState inherits VerticalLayout {
 component Dialog inherits FocusScope {
     in property <float> k;
     in property <length> box-width;
+    // falso durante o fade de saída: cliques e Esc passam para o que está atrás
+    in property <bool> open;
     callback dismiss;
     init => { self.focus(); }
-    key-pressed(e) => { if (e.text == Key.Escape) { root.dismiss(); accept } else { reject } }
+    key-pressed(e) => { if (root.open && e.text == Key.Escape) { root.dismiss(); accept } else { reject } }
     Rectangle {
         background: #000000.with-alpha(0.6 * root.k);
-        TouchArea { clicked => { root.dismiss(); } }
+        TouchArea { enabled: root.open; clicked => { root.dismiss(); } }
         Rectangle {
             y: (parent.height - self.height) / 2 + (1 - root.k) * 12px;
             width: min(root.box-width, parent.width - 40px);
@@ -321,7 +323,7 @@ component Dialog inherits FocusScope {
             border-color: Theme.line;
             drop-shadow-blur: 30px;
             drop-shadow-color: #00000066;
-            TouchArea { }
+            TouchArea { enabled: root.open; }
             content := VerticalLayout {
                 @children
             }
@@ -1096,6 +1098,7 @@ export component App inherits Window {
     // diálogo de gravação (continua montado enquanto some)
     if root.rec-dialog || root.rec-k > 0: Dialog {
         k: root.rec-k;
+        open: root.rec-dialog;
         box-width: 500px;
         dismiss => { root.cancel-record(); }
         VerticalLayout {
@@ -1151,6 +1154,7 @@ export component App inherits Window {
     // confirmação de apagar
     if root.confirm-delete || root.del-k > 0: Dialog {
         k: root.del-k;
+        open: root.confirm-delete;
         box-width: 440px;
         dismiss => { root.delete-meeting(false); }
         VerticalLayout {
