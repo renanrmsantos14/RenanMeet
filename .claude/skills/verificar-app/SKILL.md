@@ -19,6 +19,10 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
    versão `vX.Y.Z · dd/mm/aaaa HH:mm` no canto em todas as telas, tema claro e escuro (campos legíveis nos dois).
    Estados: lista vazia ("Nenhuma reunião ainda"), busca sem resultado ("Nada encontrado"), erro de leitura do banco, ata/transcrição
    "Gerando…"/"Transcrevendo…" durante o processamento e "falhou" com "Tentar de novo"; player mostra "Preparando o áudio…" sem travar a janela.
+3b. "Ficou no ar": dados de `seed_lacunas` com a ata gerada (ver `verificar-transcricao`). Na aba Ata, a caixa amarela vem logo após o Resumo
+   com a contagem, rótulo do tipo e pílula "▶ mm:ss"; clicar na pílula (ou na linha) toca daquele ponto (`pgrep paplay`, player no horário),
+   inclusive com o áudio já tocando (pula, sem abrir 2º `paplay`). Lacuna sem trecho mostra "sem trecho" e não é clicável.
+   Conferir contraste do rótulo no tema claro (`Theme.warn-text`) e a janela estreita (820).
 4. Gravar: botão Gravar → "Começar a gravar" → indicador "Gravando · mm:ss" com níveis → Parar. A reunião aparece, vai para "processando"
    e termina em "pronta" (com Groq de verdade) ou "falhou" com a mensagem clara (chave falsa → 401). Nunca fica presa.
 5. Overlays: clicar fora do diálogo fecha; Esc fecha os dois diálogos (gravação e apagar); apagar pede confirmação e a reunião continua se cancelar.

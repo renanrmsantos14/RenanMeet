@@ -55,6 +55,7 @@ pub fn markdown(f: &Full) -> String {
     out.push('\n');
     if let Some(min) = f.minutes {
         out.push_str(&format!("\n## Resumo\n\n{}\n", min.summary));
+        list(&mut out, "Ficou no ar", &min.gaps.iter().map(crate::gaps::line).collect::<Vec<_>>());
         list(&mut out, "Decisões", &min.decisions);
         if !min.tasks.is_empty() {
             out.push_str("\n## Tarefas\n\n");
@@ -167,7 +168,7 @@ fn git_sync(wiki: &Path, file: &str, msg: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{Stage, Task};
+    use crate::db::{Gap, GapKind, Stage, Task};
 
     fn fixture() -> (Meeting, Vec<Speaker>, Vec<Segment>, Minutes) {
         let m = Meeting {
@@ -188,6 +189,10 @@ mod tests {
             decisions: vec!["Assinar até sexta".into()],
             open_points: vec!["Valor do frete".into()],
             tasks: vec![Task { text: "Enviar minuta".into(), assignee: Some("Ana".into()), due: Some("sexta".into()), done: false }],
+            gaps: vec![
+                Gap { kind: GapKind::Valor, text: "R$ 450 ou R$ 480?".into(), at: Some(25.0) },
+                Gap { kind: GapKind::Responsavel, text: "Ligar para o hotel".into(), at: None },
+            ],
         };
         (m, sp, seg, min)
     }
@@ -200,6 +205,7 @@ mod tests {
             "# Alinhamento do contrato",
             "**Data:** 27/11/2026 10:00 · **Duração:** 1h02 · **Participantes:** Ana",
             "## Resumo\n\nFechamos o contrato.",
+            "## Ficou no ar\n\n- [00:25] Valor: R$ 450 ou R$ 480?\n- Sem responsável: Ligar para o hotel\n\n## Decisões",
             "## Decisões\n\n- Assinar até sexta",
             "- [ ] Enviar minuta — Ana (até sexta)",
             "## Pontos em aberto\n\n- Valor do frete",

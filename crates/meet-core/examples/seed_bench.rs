@@ -3,7 +3,7 @@
 //! Uso: RENANMEET_DATA_DIR=<pasta> cargo run --release -p meet-core --example seed_bench
 
 use meet_core::audio::decode::write_opus_mono_16k;
-use meet_core::db::{Db, Meeting, Minutes, Segment, Speaker, Stage, Task};
+use meet_core::db::{Db, Gap, GapKind, Meeting, Minutes, Segment, Speaker, Stage, Task};
 use meet_core::paths::{data_dir, db_path, meeting_dir};
 
 const FRASES: [&str; 6] = [
@@ -44,6 +44,7 @@ fn main() -> anyhow::Result<()> {
         decisions: FRASES.iter().map(|s| s.to_string()).collect(),
         open_points: FRASES[..3].iter().map(|s| s.to_string()).collect(),
         tasks: (0..10).map(|k| Task { text: format!("Tarefa {k}: {}", FRASES[k % 6]), assignee: Some("Ana".into()), due: Some("05/12".into()), done: k % 3 == 0 }).collect(),
+        gaps: (0..12).map(|k| Gap { kind: GapKind::Vago, text: FRASES[k % 6].into(), at: Some(k as f64 * 300.0) }).collect(),
     })?;
     println!("dados em {}", data_dir().display());
     Ok(())

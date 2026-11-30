@@ -2,6 +2,7 @@ pub mod audio;
 pub mod clock;
 pub mod db;
 pub mod export;
+pub mod gaps;
 pub mod groq;
 pub mod minutes;
 pub mod models;
