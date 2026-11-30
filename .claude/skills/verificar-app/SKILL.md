@@ -10,8 +10,8 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
 2. Xvfb: `Xvfb :97 -screen 0 1180x760x24 &`; abrir com
    `DISPLAY=:97 RENANMEET_DATA_DIR=/tmp/rm-demo RENANMEET_MODELS_DIR=$PWD/.cache/models RENANMEET_GROQ_KEY=chave-falsa target/release/renanmeet &`
 3. Prints com `import -window root x.png`; cliques com `xdotool mousemove X Y click 1` (1180×760):
-   1ª reunião da lista (150,215), abas Ata/Transcrição/Falantes (353/430/550, 105), navegação Reuniões/Vozes/Ajustes (66/158/243, 728),
-   Gravar (152,82), play (357,706), Apagar (1120,39). Em janela estreita (`xdotool windowsize <id> 820 760`, sem gerenciador de janelas
+   1ª reunião da lista (150,215), abas Ata/Transcrição/Falantes (397/531/665, 100), navegação Reuniões/Vozes/Ajustes (66/158/243, 728),
+   Gravar (152,82), play (357,706), Apagar (1115,39), busca (150,130), "Tema escuro" em Ajustes (363,244). Em janela estreita (`xdotool windowsize <id> 820 760`, sem gerenciador de janelas
    o app não muda de tamanho sozinho) as ações da reunião descem para uma segunda linha.
    Conferir: lista com busca, ata (resumo, decisões, tarefas clicáveis), transcrição com a frase ativa realçada ao tocar,
    clicar numa frase da transcrição toca dali (`pgrep paplay`, posição e frase realçada); renomear falante mantém a aba;
@@ -19,6 +19,10 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
    versão `vX.Y.Z · dd/mm/aaaa HH:mm` no canto em todas as telas, tema claro e escuro (campos legíveis nos dois).
    Estados: lista vazia ("Nenhuma reunião ainda"), busca sem resultado ("Nada encontrado"), erro de leitura do banco, ata/transcrição
    "Gerando…"/"Transcrevendo…" durante o processamento e "falhou" com "Tentar de novo"; player mostra "Preparando o áudio…" sem travar a janela.
+   Primeiro uso (pasta vazia e sem `RENANMEET_GROQ_KEY`): boas-vindas com "Colar a chave Groq" (abre Ajustes); com chave ou com reuniões, não aparece.
+   Sem tocar no cofre nem na bandeja reais: `env -u WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent` na linha de abrir (Ajustes mostra "Cofre indisponível").
+   Forçar estados em `<dados>/renanmeet.db` (tabelas `meeting`, `segment`, `minutes`, `task`): `stage='failed'` com `error`; `stage='processing'` só com o app já aberto
+   (a abertura reinicia o estágio); erro de leitura: `alter table meeting rename to meeting_x`, digitar na busca, desfazer e "Tentar de novo".
 3b. "Ficou no ar": dados de `seed_lacunas` com a ata gerada (ver `verificar-transcricao`). Na aba Ata, a caixa amarela vem logo após o Resumo
    com a contagem, rótulo do tipo e pílula "▶ mm:ss"; clicar na pílula (ou na linha) toca daquele ponto (`pgrep paplay`, player no horário),
    inclusive com o áudio já tocando (pula, sem abrir 2º `paplay`). Lacuna sem trecho mostra "sem trecho" e não é clicável.
@@ -29,6 +33,8 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
    Sem gerenciador de janelas o X não dá foco ao app: `xdotool windowfocus $(xdotool search --name RenanMeet | head -1)` antes de `key`/`type`; para digitar, clicar no campo antes.
    Instância única: rodar `target/release/renanmeet` de novo com o app aberto imprime "O RenanMeet já está aberto" e sai.
 6. Atalho: `xdotool key ctrl+alt+r` abre o diálogo de gravação (ou para a gravação em curso).
+6b. Animações (150–250 ms, sempre finitas): abas, realce da lista, botões, diálogos e troca de tela. Parado não pode redesenhar:
+   o `bench` imprime "parado em …: 0 quadros em 1 s · animação ativa: false".
 7. Bandeja (Linux): `busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems` lista `renanmeet`.
 8. RAM: `ps -o rss= -C renanmeet` parado (medido 26,5 MB) e gravando (27,8 MB); processamento: `/usr/bin/time -f "%M KB" target/release/renanmeet process <id>` (medido 380 MB para 3 min, com Groq falsa).
 9. Atualização (e2e local): `cargo run -p meet-core --example chave_release -- assinar SHA256SUMS` com a chave real em `MINISIGN_SECRET_KEY`
@@ -42,12 +48,13 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
 ## Desempenho (medição sem tela)
 `cargo build --release -p meet-app --features bench`, depois `RENANMEET_DATA_DIR=<pasta> cargo run --release -p meet-core --example seed_bench`
 (150 reuniões + uma de 1 h com 1.200 falas e áudio) e `RENANMEET_DATA_DIR=<pasta> RENANMEET_GROQ_KEY=x target/release/renanmeet bench [escala]`.
-Referência (escala 1, este desktop): 1º quadro ~27 ms, aba Transcrição ~3 ms, rolar ~1,5 ms, marcar tarefa <1 ms, play com interface parada ~0,1 ms.
+Referência (escala 1, este desktop): 1º quadro ~27 ms, aba Ata ~14 ms, aba Transcrição ~4 ms, rolar ~1,7 ms, marcar tarefa ~1 ms, play com interface parada ~0,1 ms
+(medidos depois das animações de entrada; com a máquina carregada os números dobram: compare com o HEAD na mesma hora).
 Algo na casa de 100 ms ou mais numa dessas linhas é regressão: lista sem `ListView`, recarga inteira do detalhe ou trabalho pesado na thread da UI.
 Não use `animation-tick()` em indicador de andamento: redesenha a janela a cada quadro enquanto ele estiver visível.
 
 ## Armadilhas
 - Clicar em "Começar a gravar" no desktop grava o microfone de verdade: pare na hora e apague a reunião de teste.
-- `pkill renanmeet` antes de reabrir (o app fica na bandeja ao fechar a janela).
+- Antes de reabrir, encerre pelo PID guardado ao iniciar (`kill $PID`; o app fica na bandeja ao fechar a janela). Nunca mate por nome.
 - Sem `zenity` o botão Importar avisa em vez de abrir o seletor.
 - `RENANMEET_GROQ_KEY` tem precedência sobre o cofre: nunca grave a chave falsa em Ajustes.

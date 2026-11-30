@@ -39,6 +39,32 @@ impl Screen {
         ms(t)
     }
 
+    /// Deixa as animações terminarem e conta os quadros redesenhados em 1 s sem mexer em nada (esperado: 0).
+    fn idle(&mut self, ctx: &Rc<RefCell<Ctx>>) -> (usize, bool) {
+        self.settle();
+        let mut drawn = 0;
+        let until = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < until {
+            ctx.borrow_mut().poll();
+            slint::platform::update_timers_and_animations();
+            let (buf, width) = (&mut self.buf, self.width);
+            drawn += usize::from(self.w.draw_if_needed(|r| {
+                r.render(buf, width);
+            }));
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        (drawn, self.w.window().has_active_animations())
+    }
+
+    /// Deixa as animações de entrada terminarem antes de medir.
+    fn settle(&mut self) {
+        let until = Instant::now() + Duration::from_millis(600);
+        while Instant::now() < until {
+            self.frame();
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    }
+
     fn scroll(&mut self, x: f32, y: f32, dy: f32) {
         let position = LogicalPosition::new(x, y);
         self.w.dispatch_event(WindowEvent::PointerMoved { position });
@@ -98,11 +124,13 @@ pub fn run() -> Result<()> {
     let f = sc.frame();
     println!("abrir a reunião de 1 h (aba Ata): {:.1} ms (estado {a:.1} + quadro {f:.1})", a + f);
 
+    sc.settle();
     let t = Instant::now();
     ui.set_tab("transcricao".into());
     let f = sc.frame();
     println!("trocar para a aba Transcrição (1.200 falas): {:.1} ms · RAM {:.1} MB", ms(t).max(f), rss_mb());
 
+    sc.settle();
     let mut v = vec![];
     for i in 0..40 {
         sc.scroll(760.0, 420.0, if i < 20 { -160.0 } else { 160.0 });
@@ -144,6 +172,15 @@ pub fn run() -> Result<()> {
         v.push(ms(t));
     }
     println!("buscar (FTS + lista): {}", stats(&v));
+
+    for (view, tab) in [("reuniao", "ata"), ("reuniao", "transcricao"), ("reuniao", "falantes"), ("vozes", "ata"), ("config", "ata")] {
+        ui.invoke_set_view(view.into());
+        ui.set_tab(tab.into());
+        let (drawn, animating) = sc.idle(&ctx);
+        println!("parado em {view}/{tab}: {drawn} quadros em 1 s · animação ativa: {animating}");
+    }
+    ui.invoke_set_view("reuniao".into());
+    sc.frame();
 
     // play: o tempo que a interface fica parada até devolver o controle (o app real não desenha nesse meio)
     let t = Instant::now();

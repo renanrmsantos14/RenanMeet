@@ -547,7 +547,9 @@ impl Ctx {
 
     fn settings_view(&mut self) {
         let ui = self.ui();
-        ui.set_key_state(match secrets::groq_key() {
+        let key = secrets::groq_key();
+        ui.set_has_key(matches!(key, Ok(Some(_))));
+        ui.set_key_state(match key {
             Ok(Some(k)) => format!("Chave salva: {}.", secrets::mask(&k)),
             Ok(None) => "Nenhuma chave salva ainda.".into(),
             Err(e) => format!("Cofre indisponível: {e}"),

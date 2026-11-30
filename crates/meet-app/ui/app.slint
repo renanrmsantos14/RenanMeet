@@ -70,7 +70,51 @@ export struct GapRow {
     at: float,
 }
 
+// aba de um grupo (navegação, abas da reunião, modo de gravação)
+export struct TabItem {
+    label: string,
+    count: int,
+    icon: image,
+}
+
+// ---------- ícones (traço no estilo Lucide, ver assets/icones/LICENSE) ----------
+global Icons {
+    out property <image> mic: @image-url("../../../assets/icones/mic.svg");
+    out property <image> parar: @image-url("../../../assets/icones/parar.svg");
+    out property <image> importar: @image-url("../../../assets/icones/importar.svg");
+    out property <image> exportar: @image-url("../../../assets/icones/exportar.svg");
+    out property <image> enviar: @image-url("../../../assets/icones/enviar.svg");
+    out property <image> reprocessar: @image-url("../../../assets/icones/reprocessar.svg");
+    out property <image> apagar: @image-url("../../../assets/icones/apagar.svg");
+    out property <image> reunioes: @image-url("../../../assets/icones/reunioes.svg");
+    out property <image> vozes: @image-url("../../../assets/icones/vozes.svg");
+    out property <image> ajustes: @image-url("../../../assets/icones/ajustes.svg");
+    out property <image> play: @image-url("../../../assets/icones/play.svg");
+    out property <image> pause: @image-url("../../../assets/icones/pause.svg");
+    out property <image> check: @image-url("../../../assets/icones/check.svg");
+    out property <image> vazio: @image-url("../../../assets/icones/vazio.svg");
+    out property <image> busca-vazia: @image-url("../../../assets/icones/busca-vazia.svg");
+    out property <image> processando: @image-url("../../../assets/icones/processando.svg");
+    out property <image> erro: @image-url("../../../assets/icones/erro.svg");
+    out property <image> chave: @image-url("../../../assets/icones/chave.svg");
+}
+
 // ---------- peças ----------
+// animações: sempre finitas, disparadas por mudança de estado (nunca animation-tick: redesenharia sem parar)
+
+component Icon inherits Image {
+    in property <length> size: 16px;
+    width: size;
+    height: size;
+}
+
+// entrada suave de uma tela
+component Fade inherits Rectangle {
+    opacity: 0.15;
+    animate opacity { duration: 180ms; easing: ease-out; }
+    init => { self.opacity = 1; }
+    @children
+}
 
 // ponto de "em andamento": estático de propósito (animation-tick redesenharia a janela a cada quadro)
 component Pulse inherits Rectangle {
@@ -85,61 +129,109 @@ component Pulse inherits Rectangle {
 
 component Button inherits Rectangle {
     in property <string> label;
+    in property <image> icon;
     in property <string> kind: "secondary"; // primary | secondary | ghost | danger | danger-soft
     in property <bool> enabled: true;
     in property <bool> busy: false;
     in property <length> pad: 14px;
     callback clicked;
+    property <bool> down: ta.pressed && enabled;
+    property <bool> hover: ta.has-hover && enabled;
+    property <color> ink: (kind == "primary" || kind == "danger") ? white : kind == "danger-soft" ? Theme.danger : Theme.text;
+    // o renderizador por software não escala itens: a "escala" ao apertar é o fundo encolhendo 1 px
+    property <length> inset: down ? 1px : 0px;
+    animate inset { duration: 150ms; easing: ease-out; }
     height: 34px;
-    border-radius: 8px;
-    min-width: t.preferred-width + 2 * pad + (busy ? 16px : 0);
+    min-width: row.preferred-width + 2 * pad;
     opacity: enabled ? 1 : 0.45;
-    background: kind == "primary" ? (ta.pressed ? Theme.accent.darker(0.15) : ta.has-hover && enabled ? Theme.accent.brighter(0.08) : Theme.accent)
-        : kind == "danger" ? (ta.has-hover && enabled ? Theme.danger.brighter(0.08) : Theme.danger)
-        : kind == "danger-soft" ? (ta.has-hover && enabled ? Theme.danger.with-alpha(0.22) : Theme.danger.with-alpha(0.12))
-        : kind == "ghost" ? (ta.has-hover && enabled ? Theme.hover : transparent)
-        : (ta.pressed ? Theme.hover.darker(0.05) : ta.has-hover && enabled ? Theme.hover : Theme.raised);
-    animate background { duration: 90ms; }
-    HorizontalLayout {
+    Rectangle {
+        x: root.inset;
+        y: root.inset;
+        width: root.width - 2 * root.inset;
+        height: root.height - 2 * root.inset;
+        border-radius: 8px;
+        background: root.kind == "primary" ? (root.down ? Theme.accent.darker(0.15) : root.hover ? Theme.accent.brighter(0.08) : Theme.accent)
+            : root.kind == "danger" ? (root.down ? Theme.danger.darker(0.15) : root.hover ? Theme.danger.brighter(0.08) : Theme.danger)
+            : root.kind == "danger-soft" ? Theme.danger.with-alpha(root.down ? 0.30 : root.hover ? 0.22 : 0.12)
+            : root.kind == "ghost" ? (root.down ? Theme.raised : root.hover ? Theme.hover : Theme.hover.with-alpha(0))
+            : (root.down ? Theme.hover.darker(0.05) : root.hover ? Theme.hover : Theme.raised);
+        animate background { duration: 150ms; easing: ease-out; }
+    }
+    row := HorizontalLayout {
         alignment: center;
-        spacing: 8px;
-        if root.busy: Pulse { y: (parent.height - self.height) / 2; tint: (root.kind == "primary" || root.kind == "danger") ? white : Theme.accent; }
-        t := Text {
-            text: root.label;
-            color: (root.kind == "primary" || root.kind == "danger") ? white : root.kind == "danger-soft" ? Theme.danger : Theme.text;
-            font-size: 13px;
-            font-weight: 600;
-            vertical-alignment: center;
+        spacing: 7px;
+        opacity: root.down ? 0.8 : 1;
+        animate opacity { duration: 150ms; easing: ease-out; }
+        if root.busy: Pulse { y: (parent.height - self.height) / 2; tint: root.ink; }
+        if root.icon.width > 0 && !root.busy: VerticalLayout {
+            alignment: center;
+            Icon { source: root.icon; colorize: root.ink; size: 15px; }
         }
+        Text { text: root.label; color: root.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
     }
     ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
 }
 
-component Segment inherits Rectangle {
-    in property <string> label;
-    in property <string> count;
-    in property <bool> selected;
-    callback clicked;
-    height: 30px;
-    border-radius: 7px;
-    background: selected ? Theme.panel : (ta.has-hover ? Theme.hover : transparent);
-    border-width: selected ? 1px : 0;
-    border-color: Theme.line;
-    min-width: row.preferred-width + 24px;
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: 6px;
-        Text { text: root.label; color: root.selected ? Theme.text : Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; }
-        if root.count != "": Text { text: root.count; color: Theme.subtle; font-size: 12px; vertical-alignment: center; }
-    }
-    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
-}
-
-component Segments inherits Rectangle {
+// grupo de abas de largura igual, com o realce deslizando até a escolhida
+component Tabs inherits Rectangle {
+    in property <[TabItem]> items;
+    in property <int> current;
+    in property <bool> stacked; // ícone em cima do texto (navegação estreita)
+    callback activated(int);
+    property <length> cell: (self.width - 6px) / max(1, items.length);
+    // posição animada em "abas", não em px: redimensionar a janela não deixa o realce atrasado
+    property <float> slot: current;
+    animate slot { duration: 200ms; easing: ease-in-out; }
+    height: stacked ? 50px : 36px;
     background: Theme.raised;
     border-radius: 9px;
-    height: 36px;
-    @children
+    Rectangle {
+        x: 3px + root.cell * root.slot;
+        y: 3px;
+        width: root.cell;
+        height: root.height - 6px;
+        border-radius: 7px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+    for item[i] in root.items: Rectangle {
+        property <bool> on: i == root.current;
+        property <color> ink: on ? Theme.text : Theme.muted;
+        x: 3px + root.cell * i;
+        y: 3px;
+        width: root.cell;
+        height: root.height - 6px;
+        border-radius: 7px;
+        background: ta.has-hover && !on ? Theme.hover : Theme.hover.with-alpha(0);
+        animate background { duration: 150ms; easing: ease-out; }
+        if root.stacked: VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            HorizontalLayout { alignment: center; Icon { source: item.icon; colorize: on ? Theme.accent : Theme.muted; } }
+            Text { text: item.label; color: ink; font-size: 12px; font-weight: 600; horizontal-alignment: center; }
+        }
+        if !root.stacked: HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            Text { text: item.label; color: ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+            if item.count > 0: Text { text: item.count; color: Theme.subtle; font-size: 12px; vertical-alignment: center; }
+        }
+        ta := TouchArea { clicked => { root.activated(i); } mouse-cursor: pointer; }
+    }
+}
+
+// ponto de gravação: pulsa uma vez a cada mudança do cronômetro
+component RecDot inherits Rectangle {
+    in property <string> time;
+    property <bool> beat;
+    property <length> halo: beat ? 20px : 14px;
+    animate halo { duration: 250ms; easing: ease-in-out; }
+    changed time => { self.beat = !self.beat; }
+    width: 20px;
+    height: 20px;
+    Rectangle { width: root.halo; height: self.width; border-radius: self.width / 2; background: Theme.danger.with-alpha(0.28); }
+    Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.danger; }
 }
 
 component Card inherits Rectangle {
@@ -166,8 +258,9 @@ component Avatar inherits Rectangle {
     Rectangle { width: root.size * 0.36; height: self.width; border-radius: self.width / 2; background: root.tint; }
 }
 
-// estado vazio, carregando ou erro dentro de um painel
+// estado vazio, carregando ou erro dentro de um painel; as ações vêm como filhos
 component EmptyState inherits VerticalLayout {
+    in property <image> icon: Icons.vazio;
     in property <string> title;
     in property <string> body;
     in property <bool> busy;
@@ -178,12 +271,15 @@ component EmptyState inherits VerticalLayout {
     HorizontalLayout {
         alignment: center;
         Rectangle {
-            width: 44px;
-            height: 44px;
-            border-radius: 22px;
-            background: root.error ? Theme.danger.with-alpha(0.14) : Theme.raised;
-            if root.busy: Pulse { size: 12px; }
-            if !root.busy: Text { text: root.error ? "!" : "○"; color: root.error ? Theme.danger : Theme.subtle; font-size: 18px; font-weight: 800; }
+            width: 48px;
+            height: 48px;
+            border-radius: 24px;
+            background: root.error ? Theme.danger.with-alpha(0.14) : root.busy ? Theme.accent-soft : Theme.raised;
+            Icon {
+                source: root.busy ? Icons.processando : root.error ? Icons.erro : root.icon;
+                colorize: root.error ? Theme.danger : root.busy ? Theme.accent : Theme.muted;
+                size: 22px;
+            }
         }
     }
     Text { text: root.title; color: Theme.text; font-size: 15px; font-weight: 700; horizontal-alignment: center; wrap: word-wrap; }
@@ -191,8 +287,33 @@ component EmptyState inherits VerticalLayout {
     @children
 }
 
-component Overlay inherits Rectangle {
-    background: #00000099;
+// diálogo: fundo escurece e a caixa sobe 12 px; `k` vai de 0 (fechado) a 1 (aberto)
+component Dialog inherits FocusScope {
+    in property <float> k;
+    in property <length> box-width;
+    callback dismiss;
+    init => { self.focus(); }
+    key-pressed(e) => { if (e.text == Key.Escape) { root.dismiss(); accept } else { reject } }
+    Rectangle {
+        background: #000000.with-alpha(0.6 * root.k);
+        TouchArea { clicked => { root.dismiss(); } }
+        Rectangle {
+            y: (parent.height - self.height) / 2 + (1 - root.k) * 12px;
+            width: min(root.box-width, parent.width - 40px);
+            height: content.preferred-height;
+            opacity: root.k;
+            border-radius: 16px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-blur: 30px;
+            drop-shadow-color: #00000066;
+            TouchArea { }
+            content := VerticalLayout {
+                @children
+            }
+        }
+    }
 }
 
 // ---------- janela ----------
@@ -266,6 +387,7 @@ export component App inherits Window {
     in property <bool> update-busy;
     in property <bool> confirm-delete;
     in property <string> enroll-state;
+    in property <bool> has-key;
 
     callback select(string);
     callback search(string);
@@ -304,7 +426,15 @@ export component App inherits Window {
     property <length> side-w: root.width < 980px ? 264px : 304px;
     // a ata pode vir sem resumo e ainda ter decisões, tarefas ou pontos em aberto
     property <bool> has-ata: root.d-summary != "" || root.d-decisions.length > 0 || root.d-tasks.length > 0 || root.d-open.length > 0 || root.d-gaps.length > 0;
-    property <bool> narrow: root.width - side-w < 700px;
+    property <bool> narrow: root.width - side-w < 780px;
+    // a aba aberta está sem conteúdo: o "Tentar de novo" fica no estado dela, não na faixa de status
+    property <bool> tab-empty: (tab == "ata" && !has-ata) || (tab == "transcricao" && lines.length == 0) || (tab == "falantes" && speakers.length == 0);
+    // primeiro uso: sem chave e sem nenhuma reunião (a busca filtra a lista, por isso a consulta precisa estar vazia)
+    property <bool> welcome: !has-key && query == "" && list-error == "" && meetings.length == 0;
+    property <float> rec-k: rec-dialog ? 1 : 0;
+    animate rec-k { duration: 180ms; easing: ease-out; }
+    property <float> del-k: confirm-delete ? 1 : 0;
+    animate del-k { duration: 180ms; easing: ease-out; }
 
     HorizontalLayout {
         x: 0; y: 0; width: root.width; height: root.height;
@@ -324,10 +454,11 @@ export component App inherits Window {
                     }
                     Text { text: "RenanMeet"; font-size: 17px; font-weight: 800; color: Theme.text; vertical-alignment: center; }
                     Rectangle { horizontal-stretch: 1; }
-                    Button { label: "Importar"; kind: "ghost"; pad: 10px; clicked => { root.import-file(); } }
+                    Button { label: "Importar"; icon: Icons.importar; kind: "ghost"; pad: 10px; clicked => { root.import-file(); } }
                 }
                 if !root.recording: Button {
-                    label: "●  Gravar reunião";
+                    label: "Gravar reunião";
+                    icon: Icons.mic;
                     kind: "primary";
                     height: 40px;
                     clicked => { root.open-record(); }
@@ -342,13 +473,13 @@ export component App inherits Window {
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
-                            Pulse { tint: Theme.danger; size: 10px; y: (parent.height - self.height) / 2; }
+                            RecDot { time: root.rec-time; y: (parent.height - self.height) / 2; }
                             VerticalLayout {
                                 Text { text: "Gravando"; color: Theme.muted; font-size: 11px; font-weight: 700; }
                                 Text { text: root.rec-time; color: Theme.text; font-size: 18px; font-weight: 800; }
                             }
                             Rectangle { horizontal-stretch: 1; }
-                            Button { label: "Parar"; kind: "danger"; y: (parent.height - self.height) / 2; clicked => { root.stop-record(); } }
+                            Button { label: "Parar"; icon: Icons.parar; kind: "danger"; y: (parent.height - self.height) / 2; clicked => { root.stop-record(); } }
                         }
                         HorizontalLayout {
                             spacing: 8px;
@@ -385,7 +516,8 @@ export component App inherits Window {
                                 y: 2px;
                                 height: parent.height - 4px;
                                 border-radius: 9px;
-                                background: m.id == root.selected-id && root.view == "reuniao" ? Theme.accent-soft : (ta.has-hover ? Theme.raised : transparent);
+                                background: m.id == root.selected-id && root.view == "reuniao" ? Theme.accent-soft : (ta.has-hover ? Theme.raised : Theme.raised.with-alpha(0));
+                                animate background { duration: 150ms; easing: ease-out; }
                                 VerticalLayout {
                                     padding-left: 12px; padding-right: 12px; padding-top: 9px; padding-bottom: 9px;
                                     spacing: 4px;
@@ -407,20 +539,35 @@ export component App inherits Window {
                             }
                         }
                     }
-                    if root.list-error != "": EmptyState { error: true; title: "Erro ao carregar"; body: root.list-error; }
+                    if root.list-error != "": EmptyState {
+                        error: true;
+                        title: "Erro ao carregar";
+                        body: root.list-error;
+                        HorizontalLayout {
+                            alignment: center;
+                            Button { label: "Tentar de novo"; icon: Icons.reprocessar; clicked => { root.search(root.query); } }
+                        }
+                    }
                     if root.list-error == "" && root.meetings.length == 0: EmptyState {
+                        icon: root.query == "" ? Icons.vazio : Icons.busca-vazia;
                         title: root.query == "" ? "Nenhuma reunião ainda" : "Nada encontrado";
                         body: root.query == "" ? "Grave ou importe um áudio para começar." : "Tente outra palavra da conversa ou do título.";
+                        HorizontalLayout {
+                            alignment: center;
+                            if root.query == "": Button { label: "Importar áudio"; icon: Icons.importar; clicked => { root.import-file(); } }
+                            if root.query != "": Button { label: "Limpar busca"; clicked => { root.query = ""; root.search(""); } }
+                        }
                     }
                 }
-                Segments {
-                    HorizontalLayout {
-                        padding: 3px;
-                        spacing: 2px;
-                        Segment { horizontal-stretch: 1; label: "Reuniões"; selected: root.view == "reuniao"; clicked => { root.set-view("reuniao"); } }
-                        Segment { horizontal-stretch: 1; label: "Vozes"; selected: root.view == "vozes"; clicked => { root.set-view("vozes"); } }
-                        Segment { horizontal-stretch: 1; label: "Ajustes"; selected: root.view == "config"; clicked => { root.set-view("config"); } }
-                    }
+                Tabs {
+                    stacked: true;
+                    items: [
+                        { label: "Reuniões", icon: Icons.reunioes },
+                        { label: "Vozes", icon: Icons.vozes },
+                        { label: "Ajustes", icon: Icons.ajustes },
+                    ];
+                    current: root.view == "vozes" ? 1 : root.view == "config" ? 2 : 0;
+                    activated(i) => { root.set-view(i == 1 ? "vozes" : i == 2 ? "config" : "reuniao"); }
                 }
             }
         }
@@ -431,19 +578,53 @@ export component App inherits Window {
             horizontal-stretch: 1;
 
             // nenhuma reunião aberta
-            if root.view == "reuniao" && root.selected-id == "": EmptyState {
-                title: root.meetings.length == 0 ? "Grave a primeira reunião" : "Escolha uma reunião";
-                body: "A transcrição, os falantes e a ata ficam prontos depois que a gravação termina.";
-                HorizontalLayout {
+            if root.view == "reuniao" && root.selected-id == "": Fade {
+                if root.welcome: VerticalLayout {
                     alignment: center;
-                    spacing: 8px;
-                    Button { label: "●  Gravar reunião"; kind: "primary"; clicked => { root.open-record(); } }
-                    Button { label: "Importar áudio"; clicked => { root.import-file(); } }
+                    spacing: 14px;
+                    padding: 32px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Image { width: 72px; height: 72px; source: @image-url("../../../assets/logo.svg"); }
+                    }
+                    Text { text: "Bem-vindo ao RenanMeet"; color: Theme.text; font-size: 22px; font-weight: 800; horizontal-alignment: center; }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Grave ou importe uma reunião: o app transcreve, separa quem falou e escreve a ata."; color: Theme.muted; horizontal-alignment: center; wrap: word-wrap; }
+                        Text { text: "Os arquivos ficam neste computador. Para transcrever e escrever a ata, o áudio e o texto vão à Groq com a sua chave."; color: Theme.muted; horizontal-alignment: center; wrap: word-wrap; }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        padding-top: 6px;
+                        Button { label: "Colar a chave Groq"; icon: Icons.chave; kind: "primary"; height: 38px; clicked => { root.set-view("config"); } }
+                        Button { label: "Gravar a primeira reunião"; icon: Icons.mic; height: 38px; clicked => { root.open-record(); } }
+                    }
+                }
+                if !root.welcome && root.list-error != "": EmptyState {
+                    error: true;
+                    title: "Não deu para ler o banco";
+                    body: "Suas reuniões continuam no disco. Tente de novo; se persistir, feche e abra o app.";
+                    HorizontalLayout {
+                        alignment: center;
+                        Button { label: "Tentar de novo"; icon: Icons.reprocessar; kind: "primary"; clicked => { root.search(root.query); } }
+                    }
+                }
+                if !root.welcome && root.list-error == "": EmptyState {
+                    icon: Icons.reunioes;
+                    title: root.meetings.length == 0 && root.query == "" ? "Grave a primeira reunião" : "Escolha uma reunião";
+                    body: "A transcrição, os falantes e a ata ficam prontos depois que a gravação termina.";
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Button { label: "Gravar reunião"; icon: Icons.mic; kind: "primary"; clicked => { root.open-record(); } }
+                        Button { label: "Importar áudio"; icon: Icons.importar; clicked => { root.import-file(); } }
+                    }
                 }
             }
 
             // reunião aberta
-            if root.view == "reuniao" && root.selected-id != "": VerticalLayout {
+            if root.view == "reuniao" && root.selected-id != "": Fade { VerticalLayout {
                 padding: 22px;
                 padding-bottom: 26px;
                 spacing: 14px;
@@ -455,18 +636,18 @@ export component App inherits Window {
                         Text { text: root.d-title; font-size: 22px; font-weight: 800; color: Theme.text; overflow: elide; }
                         Text { text: root.d-meta; color: Theme.muted; font-size: 13px; overflow: elide; }
                     }
-                    if !root.narrow: Button { label: "Exportar .md"; kind: "ghost"; enabled: !root.d-busy; clicked => { root.export-md(); } }
-                    if !root.narrow: Button { label: "Enviar à wiki"; kind: "ghost"; enabled: !root.d-busy && root.d-summary != ""; clicked => { root.send-wiki(); } }
-                    if !root.narrow: Button { label: "Reprocessar"; kind: "ghost"; enabled: !root.d-busy && root.has-audio; clicked => { root.reprocess(); } }
-                    if !root.narrow: Button { label: "Apagar"; kind: "danger-soft"; clicked => { root.ask-delete(); } }
+                    if !root.narrow: Button { label: "Exportar .md"; icon: Icons.exportar; kind: "ghost"; pad: 10px; enabled: !root.d-busy; clicked => { root.export-md(); } }
+                    if !root.narrow: Button { label: "Enviar à wiki"; icon: Icons.enviar; kind: "ghost"; pad: 10px; enabled: !root.d-busy && root.d-summary != ""; clicked => { root.send-wiki(); } }
+                    if !root.narrow: Button { label: "Reprocessar"; icon: Icons.reprocessar; kind: "ghost"; pad: 10px; enabled: !root.d-busy && root.has-audio; clicked => { root.reprocess(); } }
+                    if !root.narrow: Button { label: "Apagar"; icon: Icons.apagar; kind: "danger-soft"; pad: 10px; clicked => { root.ask-delete(); } }
                 }
                 if root.narrow: HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
-                    Button { label: "Exportar .md"; enabled: !root.d-busy; clicked => { root.export-md(); } }
-                    Button { label: "Wiki"; enabled: !root.d-busy && root.d-summary != ""; clicked => { root.send-wiki(); } }
-                    Button { label: "Reprocessar"; enabled: !root.d-busy && root.has-audio; clicked => { root.reprocess(); } }
-                    Button { label: "Apagar"; kind: "danger-soft"; clicked => { root.ask-delete(); } }
+                    Button { label: "Exportar .md"; icon: Icons.exportar; pad: 9px; enabled: !root.d-busy; clicked => { root.export-md(); } }
+                    Button { label: "Wiki"; icon: Icons.enviar; pad: 9px; enabled: !root.d-busy && root.d-summary != ""; clicked => { root.send-wiki(); } }
+                    Button { label: "Reprocessar"; icon: Icons.reprocessar; pad: 9px; enabled: !root.d-busy && root.has-audio; clicked => { root.reprocess(); } }
+                    Button { label: "Apagar"; icon: Icons.apagar; kind: "danger-soft"; pad: 9px; clicked => { root.ask-delete(); } }
                 }
                 if root.d-status != "": Rectangle {
                     border-radius: Theme.radius;
@@ -478,21 +659,22 @@ export component App inherits Window {
                         padding-left: 14px;
                         spacing: 10px;
                         if root.d-busy: Pulse { y: (parent.height - self.height) / 2; }
-                        if root.d-failed: Text { text: "!"; color: Theme.danger; font-weight: 800; vertical-alignment: center; }
+                        if root.d-failed: VerticalLayout { alignment: center; Icon { source: Icons.erro; colorize: Theme.danger; } }
                         Text { text: root.d-status; color: Theme.text; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
-                        if root.d-failed && root.has-audio: Button { label: "Tentar de novo"; kind: "danger"; clicked => { root.reprocess(); } }
+                        if root.d-failed && root.has-audio && !root.tab-empty: Button { label: "Tentar de novo"; icon: Icons.reprocessar; kind: "danger"; clicked => { root.reprocess(); } }
                     }
                 }
                 HorizontalLayout {
                     alignment: start;
-                    Segments {
-                        HorizontalLayout {
-                            padding: 3px;
-                            spacing: 2px;
-                            Segment { label: "Ata"; selected: root.tab == "ata"; clicked => { root.tab = "ata"; } }
-                            Segment { label: "Transcrição"; count: root.lines.length > 0 ? root.lines.length : ""; selected: root.tab == "transcricao"; clicked => { root.tab = "transcricao"; } }
-                            Segment { label: "Falantes"; count: root.speakers.length > 0 ? root.speakers.length : ""; selected: root.tab == "falantes"; clicked => { root.tab = "falantes"; } }
-                        }
+                    Tabs {
+                        width: 408px;
+                        items: [
+                            { label: "Ata", count: 0 },
+                            { label: "Transcrição", count: root.lines.length },
+                            { label: "Falantes", count: root.speakers.length },
+                        ];
+                        current: root.tab == "transcricao" ? 1 : root.tab == "falantes" ? 2 : 0;
+                        activated(i) => { root.tab = i == 1 ? "transcricao" : i == 2 ? "falantes" : "ata"; }
                     }
                 }
                 Card {
@@ -505,6 +687,10 @@ export component App inherits Window {
                         error: root.d-failed;
                         title: root.d-busy ? "Gerando a ata…" : root.d-failed ? "A ata não foi gerada" : "Sem ata";
                         body: root.d-busy ? "Ela aparece aqui quando o processamento terminar." : root.d-failed ? "Veja o motivo acima e reprocesse a reunião." : root.d-status == "" ? "O processamento terminou sem conteúdo para a ata." : "Esta reunião ainda não foi processada.";
+                        if root.d-failed && root.has-audio: HorizontalLayout {
+                            alignment: center;
+                            Button { label: "Tentar de novo"; icon: Icons.reprocessar; kind: "primary"; clicked => { root.reprocess(); } }
+                        }
                     }
                     if root.tab == "ata" && root.has-ata: ScrollView {
                         VerticalLayout {
@@ -534,21 +720,28 @@ export component App inherits Window {
                                     Text { text: "Onde a reunião foi vaga. Ouça o trecho e confirme antes de seguir."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                                     for g in root.d-gaps: Rectangle {
                                         border-radius: 8px;
-                                        background: gta.has-hover && g.at >= 0 ? Theme.hover.with-alpha(0.6) : transparent;
+                                        background: Theme.hover.with-alpha(gta.has-hover && g.at >= 0 ? 0.6 : 0);
+                                        animate background { duration: 150ms; easing: ease-out; }
                                         HorizontalLayout {
                                             padding: 6px;
                                             spacing: 10px;
                                             Rectangle {
-                                                width: 78px; height: 24px; // cabe "▶ 1:02:05"
+                                                width: 78px; height: 24px; // cabe o ícone e "1:02:05"
                                                 border-radius: 12px;
                                                 background: g.at >= 0 ? Theme.accent-soft : transparent;
                                                 border-width: g.at >= 0 ? 0 : 1px;
                                                 border-color: Theme.line;
-                                                Text {
-                                                    text: g.at >= 0 ? "▶ " + g.time : "sem trecho";
-                                                    color: g.at >= 0 ? Theme.accent : Theme.subtle;
-                                                    font-size: g.at >= 0 ? 12px : 10px;
-                                                    font-weight: 700;
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    spacing: 5px;
+                                                    if g.at >= 0: VerticalLayout { alignment: center; Icon { source: Icons.play; colorize: Theme.accent; size: 11px; } }
+                                                    Text {
+                                                        text: g.at >= 0 ? g.time : "sem trecho";
+                                                        color: g.at >= 0 ? Theme.accent : Theme.subtle;
+                                                        font-size: g.at >= 0 ? 12px : 10px;
+                                                        font-weight: 700;
+                                                        vertical-alignment: center;
+                                                    }
                                                 }
                                             }
                                             VerticalLayout {
@@ -576,7 +769,8 @@ export component App inherits Window {
                                 Label { text: "TAREFAS"; }
                                 for t[i] in root.d-tasks: Rectangle {
                                     border-radius: 8px;
-                                    background: tta.has-hover ? Theme.raised : transparent;
+                                    background: tta.has-hover ? Theme.raised : Theme.raised.with-alpha(0);
+                                    animate background { duration: 150ms; easing: ease-out; }
                                     HorizontalLayout {
                                         padding: 6px;
                                         spacing: 10px;
@@ -586,7 +780,7 @@ export component App inherits Window {
                                             border-width: 2px;
                                             border-color: t.done ? Theme.ok : Theme.subtle;
                                             background: t.done ? Theme.ok : transparent;
-                                            if t.done: Text { text: "✓"; color: white; font-size: 12px; font-weight: 800; }
+                                            if t.done: Icon { source: Icons.check; colorize: white; size: 13px; }
                                         }
                                         VerticalLayout {
                                             horizontal-stretch: 1;
@@ -616,6 +810,10 @@ export component App inherits Window {
                         error: root.d-failed;
                         title: root.d-busy ? "Transcrevendo…" : root.d-failed ? "A transcrição falhou" : "Sem transcrição";
                         body: root.d-busy ? "O texto aparece aqui quando o processamento terminar." : root.d-failed ? "Veja o motivo acima e reprocesse a reunião." : root.d-status == "" ? "Nenhuma fala foi reconhecida neste áudio." : "Esta reunião ainda não foi processada.";
+                        if root.d-failed && root.has-audio: HorizontalLayout {
+                            alignment: center;
+                            Button { label: "Tentar de novo"; icon: Icons.reprocessar; kind: "primary"; clicked => { root.reprocess(); } }
+                        }
                     }
                     if root.tab == "transcricao" && root.lines.length > 0: ListView {
                         for l in root.lines: Rectangle {
@@ -632,7 +830,7 @@ export component App inherits Window {
                             HorizontalLayout {
                                 padding-left: 18px; padding-right: 18px; padding-top: 10px; padding-bottom: 10px;
                                 spacing: 12px;
-                                Avatar { tint: l.color; y: 0; }
+                                Avatar { tint: l.color; }
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     spacing: 3px;
@@ -650,9 +848,19 @@ export component App inherits Window {
 
                     // falantes
                     if root.tab == "falantes" && root.speakers.length == 0: EmptyState {
+                        icon: Icons.vozes;
                         busy: root.d-busy;
+                        error: root.d-failed;
                         title: root.d-busy ? "Identificando quem falou…" : "Nenhum falante identificado";
                         body: root.d-busy ? "Os falantes aparecem quando o processamento terminar." : "Reprocesse a reunião para separar as vozes.";
+                        if !root.d-busy && !root.d-failed && root.has-audio: HorizontalLayout {
+                            alignment: center;
+                            Button { label: "Reprocessar"; icon: Icons.reprocessar; clicked => { root.reprocess(); } }
+                        }
+                        if root.d-failed && root.has-audio: HorizontalLayout {
+                            alignment: center;
+                            Button { label: "Tentar de novo"; icon: Icons.reprocessar; kind: "primary"; clicked => { root.reprocess(); } }
+                        }
                     }
                     if root.tab == "falantes" && root.speakers.length > 0: ScrollView {
                         VerticalLayout {
@@ -706,9 +914,10 @@ export component App inherits Window {
                         Rectangle {
                             width: 36px; height: 36px;
                             border-radius: 18px;
-                            background: pta.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
+                            background: pta.pressed ? Theme.accent.darker(0.15) : pta.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
+                            animate background { duration: 150ms; easing: ease-out; }
                             if root.audio-loading: Pulse { tint: white; size: 10px; }
-                            if !root.audio-loading: Text { text: root.playing ? "❚❚" : "▶"; color: white; font-size: 13px; x: root.playing ? 11px : 13px; }
+                            if !root.audio-loading: Icon { source: root.playing ? Icons.pause : Icons.play; colorize: white; }
                             pta := TouchArea { clicked => { root.toggle-play(); } mouse-cursor: pointer; }
                         }
                         Text { text: root.audio-loading ? "Preparando o áudio…" : root.pos-text; color: Theme.muted; vertical-alignment: center; min-width: 46px; font-size: 13px; }
@@ -722,10 +931,10 @@ export component App inherits Window {
                         Text { text: root.dur-text; color: Theme.muted; vertical-alignment: center; width: 46px; font-size: 13px; horizontal-alignment: right; }
                     }
                 }
-            }
+            } }
 
             // vozes
-            if root.view == "vozes": VerticalLayout {
+            if root.view == "vozes": Fade { VerticalLayout {
                 padding: 22px;
                 spacing: 14px;
                 Text { text: "Vozes salvas"; font-size: 22px; font-weight: 800; color: Theme.text; }
@@ -741,13 +950,17 @@ export component App inherits Window {
                             Text { text: "Sua voz"; color: Theme.text; font-weight: 700; }
                             Text { text: root.enroll-state != "" ? root.enroll-state : "Grave ~20 s falando normalmente para o app reconhecer você."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
                         }
-                        Button { label: "Cadastrar minha voz"; kind: "primary"; y: (parent.height - self.height) / 2; clicked => { root.enroll-owner(); } }
+                        Button { label: "Cadastrar minha voz"; icon: Icons.mic; kind: "primary"; y: (parent.height - self.height) / 2; clicked => { root.enroll-owner(); } }
                     }
                 }
                 Card {
                     vertical-stretch: 1;
                     clip: true;
-                    if root.voices.length == 0: EmptyState { title: "Nenhuma voz salva ainda"; body: "Nomeie um falante numa reunião com “Salvar e lembrar” ou cadastre a sua voz."; }
+                    if root.voices.length == 0: EmptyState {
+                        icon: Icons.vozes;
+                        title: "Nenhuma voz salva ainda";
+                        body: "Nomeie um falante numa reunião com “Salvar e lembrar” ou cadastre a sua voz.";
+                    }
                     if root.voices.length > 0: ListView {
                         for v in root.voices: Rectangle {
                             height: 64px;
@@ -772,15 +985,15 @@ export component App inherits Window {
                                 if root.voice-merge-from == -1: Button { label: "Juntar…"; kind: "ghost"; y: (parent.height - self.height) / 2; clicked => { root.voice-merge(v.id, -2); } }
                                 if root.voice-merge-from != -1 && root.voice-merge-from != v.id: Button { label: "Juntar aqui"; kind: "primary"; y: (parent.height - self.height) / 2; clicked => { root.voice-merge(root.voice-merge-from, v.id); } }
                                 if root.voice-merge-from == v.id: Button { label: "Cancelar"; y: (parent.height - self.height) / 2; clicked => { root.voice-merge(-1, -1); } }
-                                Button { label: "Apagar"; kind: "danger-soft"; y: (parent.height - self.height) / 2; clicked => { root.voice-delete(v.id); } }
+                                Button { label: "Apagar"; icon: Icons.apagar; kind: "danger-soft"; y: (parent.height - self.height) / 2; clicked => { root.voice-delete(v.id); } }
                             }
                         }
                     }
                 }
-            }
+            } }
 
             // ajustes
-            if root.view == "config": ScrollView {
+            if root.view == "config": Fade { ScrollView {
                 VerticalLayout {
                     alignment: start;
                     padding: 22px;
@@ -849,7 +1062,7 @@ export component App inherits Window {
                         }
                     }
                 }
-            }
+            } }
         }
     }
 
@@ -879,104 +1092,77 @@ export component App inherits Window {
         }
     }
 
-    // diálogo de gravação
-    if root.rec-dialog: FocusScope {
-        init => { self.focus(); }
-        key-pressed(e) => { if (e.text == Key.Escape) { root.cancel-record(); accept } else { reject } }
-        Overlay {
-            TouchArea { clicked => { root.cancel-record(); } }
+    // diálogo de gravação (continua montado enquanto some)
+    if root.rec-dialog || root.rec-k > 0: Dialog {
+        k: root.rec-k;
+        box-width: 500px;
+        dismiss => { root.cancel-record(); }
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "Nova gravação"; font-size: 19px; font-weight: 800; color: Theme.text; }
+                Text { text: "Escolha de onde vem o áudio."; color: Theme.muted; font-size: 13px; }
+            }
+            Tabs {
+                items: [{ label: "Online (mic + sistema)" }, { label: "Presencial (só mic)" }];
+                current: root.rec-online ? 0 : 1;
+                activated(i) => { root.rec-online = i == 0; }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Nº de participantes (opcional)"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                LineEdit { width: 80px; text <=> root.rec-people; placeholder-text: "auto"; }
+            }
             Rectangle {
-                width: min(500px, parent.width - 40px);
-                height: dlg.preferred-height;
-                border-radius: 16px;
-                background: Theme.panel;
-                border-width: 1px;
-                border-color: Theme.line;
-                drop-shadow-blur: 30px;
-                drop-shadow-color: #00000066;
-                TouchArea { }
-                dlg := VerticalLayout {
-                    padding: 24px;
-                    spacing: 16px;
-                    VerticalLayout {
-                        spacing: 4px;
-                        Text { text: "Nova gravação"; font-size: 19px; font-weight: 800; color: Theme.text; }
-                        Text { text: "Escolha de onde vem o áudio."; color: Theme.muted; font-size: 13px; }
-                    }
-                    Segments {
-                        HorizontalLayout {
-                            padding: 3px;
-                            spacing: 2px;
-                            Segment { horizontal-stretch: 1; label: "Online (mic + sistema)"; selected: root.rec-online; clicked => { root.rec-online = true; } }
-                            Segment { horizontal-stretch: 1; label: "Presencial (só mic)"; selected: !root.rec-online; clicked => { root.rec-online = false; } }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Nº de participantes (opcional)"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
-                        LineEdit { width: 80px; text <=> root.rec-people; placeholder-text: "auto"; }
-                    }
-                    Rectangle {
-                        border-radius: Theme.radius;
-                        background: Theme.raised;
-                        VerticalLayout {
-                            padding: 14px;
-                            spacing: 6px;
-                            Text { text: "Avise os participantes"; font-weight: 700; color: Theme.text; }
-                            Text { text: root.lgpd-text; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                            HorizontalLayout { alignment: start; Button { label: "Copiar aviso"; kind: "ghost"; pad: 8px; clicked => { root.copy-lgpd(); } } }
-                        }
-                    }
-                    if root.rec-error != "": Rectangle {
-                        border-radius: 8px;
-                        background: Theme.danger.with-alpha(0.12);
-                        // layout (e não x/y no texto): a altura acompanha o erro com várias linhas
-                        HorizontalLayout {
-                            padding: 10px;
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            Text { text: root.rec-error; color: Theme.danger; wrap: word-wrap; }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-                        Button { label: "Cancelar"; kind: "ghost"; clicked => { root.cancel-record(); } }
-                        Button { label: "●  Começar a gravar"; kind: "primary"; clicked => { root.start-record(); } }
-                    }
+                border-radius: Theme.radius;
+                background: Theme.raised;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 6px;
+                    Text { text: "Avise os participantes"; font-weight: 700; color: Theme.text; }
+                    Text { text: root.lgpd-text; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                    HorizontalLayout { alignment: start; Button { label: "Copiar aviso"; kind: "ghost"; pad: 8px; clicked => { root.copy-lgpd(); } } }
                 }
+            }
+            if root.rec-error != "": Rectangle {
+                border-radius: 8px;
+                background: Theme.danger.with-alpha(0.12);
+                // layout (e não x/y no texto): a altura acompanha o erro com várias linhas
+                HorizontalLayout {
+                    padding: 10px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text { text: root.rec-error; color: Theme.danger; wrap: word-wrap; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button { label: "Cancelar"; kind: "ghost"; clicked => { root.cancel-record(); } }
+                // durante o fade de saída o clique não pode começar uma gravação
+                Button { label: "Começar a gravar"; icon: Icons.mic; kind: "primary"; clicked => { if root.rec-dialog { root.start-record(); } } }
             }
         }
     }
 
     // confirmação de apagar
-    if root.confirm-delete: FocusScope {
-        init => { self.focus(); }
-        key-pressed(e) => { if (e.text == Key.Escape) { root.delete-meeting(false); accept } else { reject } }
-        Overlay {
-            TouchArea { clicked => { root.delete-meeting(false); } }
-            Rectangle {
-                width: min(440px, parent.width - 40px);
-                height: cd.preferred-height;
-                border-radius: 16px;
-                background: Theme.panel;
-                border-width: 1px;
-                border-color: Theme.line;
-                drop-shadow-blur: 30px;
-                drop-shadow-color: #00000066;
-                TouchArea { }
-                cd := VerticalLayout {
-                    padding: 24px;
-                    spacing: 12px;
-                    Text { text: "Apagar esta reunião?"; font-size: 19px; font-weight: 800; color: Theme.text; }
-                    Text { text: "O áudio, a transcrição e a ata saem deste computador. Não dá para desfazer."; color: Theme.muted; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-                        Button { label: "Cancelar"; kind: "ghost"; clicked => { root.delete-meeting(false); } }
-                        Button { label: "Apagar"; kind: "danger"; clicked => { root.delete-meeting(true); } }
-                    }
-                }
+    if root.confirm-delete || root.del-k > 0: Dialog {
+        k: root.del-k;
+        box-width: 440px;
+        dismiss => { root.delete-meeting(false); }
+        VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+            Text { text: "Apagar esta reunião?"; font-size: 19px; font-weight: 800; color: Theme.text; }
+            Text { text: "O áudio, a transcrição e a ata saem deste computador. Não dá para desfazer."; color: Theme.muted; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button { label: "Cancelar"; kind: "ghost"; clicked => { root.delete-meeting(false); } }
+                // durante o fade de saída o clique não pode apagar o que acabou de ser cancelado
+                Button { label: "Apagar"; icon: Icons.apagar; kind: "danger"; clicked => { if root.confirm-delete { root.delete-meeting(true); } } }
             }
         }
     }
