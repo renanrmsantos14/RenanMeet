@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::process::{Child, Command};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -108,8 +109,10 @@ enum Msg {
     Enrolled(Result<(), String>),
     UpdateChecked { manual: bool, res: Result<Option<update::Release>, String> },
     UpdateReady(Result<std::path::PathBuf, String>),
-    /// áudio da reunião convertido para o player (fora da thread da interface)
-    AudioReady { id: String, raw: std::path::PathBuf, res: Result<f64, String> },
+    /// primeiros segundos do áudio convertidos para o player (fora da thread da interface), ou falha antes disso
+    AudioReady { conv: Arc<player::Conversion>, res: Result<(), String> },
+    /// a conversão falhou depois de já liberar o play
+    AudioFailed { conv: Arc<player::Conversion>, error: String },
 }
 
 struct Active {
@@ -132,7 +135,7 @@ struct Ctx {
     player: player::Player,
     player_id: Option<String>,
     /// reunião cujo áudio está sendo preparado e o que fazer quando ficar pronto: (posição, tocar?)
-    audio_loading: Option<String>,
+    audio_loading: Option<(String, Arc<player::Conversion>)>,
     audio_pending: Option<(f64, bool)>,
     children: HashMap<String, Child>,
     cur: Option<Current>,
@@ -246,8 +249,8 @@ impl Ctx {
             self.player.unload();
             self.player_id = None;
         }
-        if self.audio_loading.as_deref() != Some(id) {
-            self.audio_pending = None;
+        if !self.loading(id) {
+            self.cancel_loading();
         }
         ui.set_d_title((&m.title).into());
         ui.set_d_meta(format!("{} · {}{}", br_datetime(&m.started_at), duration_text(m.duration_secs), if m.mode == "presencial" { " · presencial" } else { "" }).into());
@@ -263,12 +266,11 @@ impl Ctx {
         ui.set_d_failed(failed);
         let has_audio = m.audio_path.as_deref().map(|p| std::path::Path::new(p).exists()).unwrap_or(false) && !busy;
         ui.set_has_audio(has_audio);
-        ui.set_audio_loading(self.audio_loading.as_deref() == Some(id));
-        if !has_audio && self.player_id.as_deref() == Some(id) {
+        if !has_audio {
             // o player some da tela (reprocessando): não deixa o áudio tocando sem controles
-            self.player.unload();
-            self.player_id = None;
+            self.drop_audio();
         }
+        ui.set_audio_loading(self.loading(id));
         ui.set_dur(m.duration_secs as f32);
         ui.set_dur_text(fmt_time(m.duration_secs).into());
         ui.set_pos(0.0);
@@ -433,7 +435,26 @@ impl Ctx {
         self.player_id.is_some() && self.player_id.as_ref() == self.cur.as_ref().map(|c| &c.meeting.id)
     }
 
-    /// Converte o áudio em outra thread (numa reunião de 1 h leva ~12 s); `then` diz onde parar ou tocar depois.
+    fn loading(&self, id: &str) -> bool {
+        self.audio_loading.as_ref().is_some_and(|(l, _)| l == id)
+    }
+
+    fn cancel_loading(&mut self) {
+        if let Some((_, conv)) = self.audio_loading.take() {
+            conv.cancel();
+        }
+        self.audio_pending = None;
+        self.ui().set_audio_loading(false);
+    }
+
+    /// Solta o player e interrompe qualquer conversão em andamento.
+    fn drop_audio(&mut self) {
+        self.cancel_loading();
+        self.player.unload();
+        self.player_id = None;
+    }
+
+    /// Converte o áudio em outra thread, em blocos: o play libera nos primeiros segundos; `then` diz onde parar ou tocar.
     fn prepare_audio(&mut self, then: (f64, bool)) {
         let Some(cur) = &self.cur else { return };
         let Some(audio) = cur.meeting.audio_path.clone() else { return };
@@ -442,57 +463,60 @@ impl Ctx {
             return;
         }
         let id = cur.meeting.id.clone();
-        self.audio_pending = Some(then);
-        if self.audio_loading.as_deref() == Some(id.as_str()) {
+        if self.loading(&id) {
+            self.audio_pending = Some(then);
             return;
         }
-        self.player.unload();
-        self.player_id = None;
-        self.audio_loading = Some(id.clone());
-        self.ui().set_audio_loading(true);
+        self.drop_audio();
+        self.audio_pending = Some(then);
         let tmp = data_dir().join("tmp");
         // um arquivo por preparo: um preparo antigo da mesma reunião não sobrescreve nem apaga o novo
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let raw = tmp.join(format!("play-{}-{seq}.raw", std::process::id()));
+        let conv = player::Conversion::new(tmp.join(format!("play-{}-{seq}.raw", std::process::id())));
+        self.audio_loading = Some((id, conv.clone()));
+        self.ui().set_audio_loading(true);
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = std::fs::create_dir_all(tmp);
-            let res = player::Player::prepare(std::path::Path::new(&audio), &raw).map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Msg::AudioReady { id, raw, res });
+            let mut told = false;
+            let res = conv.run(std::path::Path::new(&audio), || {
+                told = true;
+                let _ = tx.send(Msg::AudioReady { conv: conv.clone(), res: Ok(()) });
+            });
+            if let Err(e) = res {
+                let error = format!("{e:#}");
+                let msg = if told { Msg::AudioFailed { conv, error } } else { Msg::AudioReady { conv, res: Err(error) } };
+                let _ = tx.send(msg);
+            }
         });
     }
 
-    fn audio_prepared(&mut self, id: String, raw: std::path::PathBuf, res: Result<f64, String>) {
-        if self.audio_loading.as_deref() == Some(id.as_str()) {
-            self.audio_loading = None;
-            self.ui().set_audio_loading(false);
+    fn audio_prepared(&mut self, conv: Arc<player::Conversion>, res: Result<(), String>) {
+        // preparo já descartado (trocou de reunião, apagou, reprocessou)
+        if !self.audio_loading.as_ref().is_some_and(|(_, c)| Arc::ptr_eq(c, &conv)) {
+            return;
         }
-        let current = self.cur.as_ref().map(|c| c.meeting.id == id).unwrap_or(false) && self.ui().get_has_audio();
-        match res {
-            // já tocando esta reunião (chegou um preparo repetido): não interrompe o que está tocando
-            Ok(dur) if current && self.player_id.as_deref() != Some(id.as_str()) => {
-                self.player.attach(raw, dur);
-                self.player_id = Some(id);
-                let r = match self.audio_pending.take() {
-                    Some((pos, true)) => self.player.play_from(pos),
-                    Some((pos, false)) => self.player.seek(pos),
-                    None => Ok(()),
-                };
-                if let Err(e) = r {
-                    self.toast(&format!("{e:#}"));
-                }
-            }
-            Ok(_) => {
-                let _ = std::fs::remove_file(&raw);
-            }
-            Err(e) => {
-                let _ = std::fs::remove_file(&raw);
-                if current {
-                    self.audio_pending = None;
-                    self.toast(&format!("Não consegui abrir o áudio: {e}"));
-                }
-            }
+        let Some((id, _)) = self.audio_loading.take() else { return };
+        self.ui().set_audio_loading(false);
+        let pending = self.audio_pending.take();
+        let saved = match &self.cur {
+            Some(c) if c.meeting.id == id && self.ui().get_has_audio() => c.meeting.duration_secs,
+            _ => return conv.cancel(),
+        };
+        if let Err(e) = res {
+            conv.cancel();
+            return self.toast(&format!("Não consegui abrir o áudio: {e}"));
+        }
+        self.player.attach(conv, saved);
+        self.player_id = Some(id);
+        let r = match pending {
+            Some((pos, true)) => self.player.play_from(pos),
+            Some((pos, false)) => self.player.seek(pos),
+            None => Ok(()),
+        };
+        if let Err(e) = r {
+            self.toast(&format!("{e:#}"));
         }
     }
 
@@ -711,7 +735,12 @@ impl Ctx {
                         Err(e) => self.toast(&format!("Atualização falhou: {e:#}")),
                     }
                 }
-                Msg::AudioReady { id, raw, res } => self.audio_prepared(id, raw, res),
+                Msg::AudioReady { conv, res } => self.audio_prepared(conv, res),
+                Msg::AudioFailed { conv, error } => {
+                    if !conv.cancelled() {
+                        self.toast(&format!("O áudio foi convertido só em parte: {error}"));
+                    }
+                }
                 Msg::Enrolled(r) => {
                     ui.set_enroll_state(match r {
                         Ok(()) => "Voz salva como “Minha voz”. Renomeie abaixo.".into(),
@@ -757,12 +786,17 @@ impl Ctx {
         }
         // player
         if self.audio_ready() {
+            if let Err(e) = self.player.pump() {
+                self.toast(&format!("{e:#}"));
+            }
+            // esperando a conversão chegar ao ponto pedido: o botão mostra o mesmo estado do preparo
+            ui.set_audio_loading(self.player.waiting());
             let playing = self.player.playing();
             let pos = self.player.position();
             ui.set_playing(playing);
             ui.set_pos(pos as f32);
             ui.set_pos_text(fmt_time(pos).into());
-            ui.set_dur(self.player.duration as f32);
+            ui.set_dur(self.player.duration() as f32);
             let idx = self.cur.as_ref().and_then(|c| c.segments.iter().rposition(|s| s.start <= pos + 0.05));
             let idx = if playing || pos > 0.0 { idx } else { None };
             if idx != self.active_line {
@@ -943,8 +977,7 @@ fn wire(ui: &App, ctx: &Rc<RefCell<Ctx>>) {
             if c.rec.as_ref().map(|a| a.id == id).unwrap_or(false) {
                 return c.toast("Pare a gravação antes de apagar esta reunião.");
             }
-            c.player.unload();
-            c.player_id = None;
+            c.drop_audio();
             if let Some(mut ch) = c.children.remove(&id) {
                 let _ = ch.kill();
                 let _ = ch.wait();

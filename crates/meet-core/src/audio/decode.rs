@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 
-use super::opus::{decode_file, RATE};
+use super::opus::{decode_file, try_decode_file, RATE};
 use super::resample::Resampler;
 
 pub const PROC_RATE: u32 = 16_000;
@@ -23,21 +23,50 @@ pub fn load_opus_16k(path: &Path, ch: Channel) -> Result<Vec<f32>> {
     let mut out: Vec<f32> = Vec::new();
     let mut mono: Vec<f32> = Vec::new();
     decode_file(path, |block, channels| {
-        mono.clear();
-        if channels == 1 {
-            mono.extend_from_slice(block);
-        } else {
-            for fr in block.chunks_exact(2) {
-                mono.push(match ch {
-                    Channel::Mix => (fr[0] + fr[1]) * 0.5,
-                    Channel::Left => fr[0],
-                    Channel::Right => fr[1],
-                });
-            }
-        }
+        to_mono(block, channels, ch, &mut mono);
         rs.push(&mono, &mut out);
     })?;
     Ok(out)
+}
+
+/// Irmã de `load_16k` em fluxo: entrega as mesmas amostras em blocos de ~1 s, sem esperar o fim.
+/// Só o Ogg Opus é lido aos poucos; os outros formatos são decodificados inteiros e depois fatiados.
+/// Erro devolvido pelo `sink` interrompe a leitura (é como se cancela).
+pub fn stream_16k(path: &Path, ch: Channel, mut sink: impl FnMut(&[f32]) -> Result<()>) -> Result<()> {
+    const BLOCK: usize = PROC_RATE as usize;
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+    if !matches!(ext.as_deref(), Some("opus") | Some("ogg")) {
+        return load_16k(path, ch)?.chunks(BLOCK).try_for_each(sink);
+    }
+    let mut rs = Resampler::new(RATE, PROC_RATE);
+    let mut out: Vec<f32> = Vec::new();
+    let mut mono: Vec<f32> = Vec::new();
+    try_decode_file(path, |block, channels| {
+        to_mono(block, channels, ch, &mut mono);
+        rs.push(&mono, &mut out);
+        if out.len() >= BLOCK {
+            sink(&out)?;
+            out.clear();
+        }
+        Ok(())
+    })?;
+    if !out.is_empty() {
+        sink(&out)?;
+    }
+    Ok(())
+}
+
+fn to_mono(block: &[f32], channels: usize, ch: Channel, mono: &mut Vec<f32>) {
+    mono.clear();
+    if channels == 1 {
+        mono.extend_from_slice(block);
+    } else {
+        mono.extend(block.chunks_exact(2).map(|fr| match ch {
+            Channel::Mix => (fr[0] + fr[1]) * 0.5,
+            Channel::Left => fr[0],
+            Channel::Right => fr[1],
+        }));
+    }
 }
 
 pub fn load_wav_16k(path: &Path) -> Result<Vec<f32>> {
@@ -175,6 +204,36 @@ mod tests {
         let cruz = mid.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
         assert!((430..450).contains(&cruz), "{cruz} ciclos em 1 s");
         assert!(load_16k(Path::new("x.xyz"), Channel::Mix).is_err());
+    }
+
+    #[test]
+    fn em_fluxo_entrega_as_mesmas_amostras_de_load_16k() {
+        let f = std::env::temp_dir().join(format!("rm-stream-{}.opus", std::process::id()));
+        // estéreo, 5,3 s: canais diferentes para o Mix/Left/Right também serem conferidos
+        let mut w = super::super::opus::OpusFileWriter::create(&f, 2, 32_000).unwrap();
+        let pcm: Vec<i16> = (0..(RATE as usize * 53 / 10) * 2).map(|i| ((i as f32 * if i % 2 == 0 { 0.03 } else { 0.011 }).sin() * 9000.0) as i16).collect();
+        w.write(&pcm).unwrap();
+        w.finish().unwrap();
+        for ch in [Channel::Mix, Channel::Left, Channel::Right] {
+            let mut got = Vec::new();
+            let mut blocos = 0;
+            stream_16k(&f, ch, |b| {
+                blocos += 1;
+                got.extend_from_slice(b);
+                Ok(())
+            })
+            .unwrap();
+            assert!(blocos >= 5, "{blocos} blocos");
+            assert!(got == load_16k(&f, ch).unwrap(), "amostras diferentes em {ch:?}");
+        }
+        // o erro do sink interrompe a leitura no primeiro bloco
+        let mut vezes = 0;
+        let r = stream_16k(&f, Channel::Mix, |_| {
+            vezes += 1;
+            bail!("cancelado")
+        });
+        let _ = std::fs::remove_file(&f);
+        assert!(r.is_err() && vezes == 1);
     }
 
     #[test]
