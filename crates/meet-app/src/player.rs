@@ -82,6 +82,9 @@ impl Conversion {
             }
             Ok(())
         })?;
+        if self.bytes.load(Ordering::SeqCst) == 0 {
+            bail!("o áudio da reunião está vazio");
+        }
         if let Some(r) = ready.take() {
             r();
         }
