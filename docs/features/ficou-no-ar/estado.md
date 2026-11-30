@@ -3,7 +3,7 @@
 - Nível: 2 (schema novo no SQLite local: coluna `minutes.gaps`; muda o JSON pedido à IA)
 - Etapa: 6 de 7 Revisar (PR em rascunho)
 - Próximo passo: QA do Renan no PR em rascunho (Groq real com uma reunião de teste) · com você
-- Branch e PR: `t3/ata-ficou-no-ar-lacunas` (base `origin/main`) · ainda não
+- Branch e PR: `t3/ata-ficou-no-ar-lacunas` (base `origin/main`) · https://github.com/renanrmsantos14/RenanMeet/pull/9 (rascunho)
 - Protótipo: sem protótipo (seção nova no padrão das existentes da aba Ata)
 - Go: 30/11/2026 01:01 pelo supervisor (thread de orquestração), em nome do Renan, que deixou a escolha da ideia e a execução autônoma com ele; PR só em rascunho
 - PROD: não se aplica (app desktop; sem release, merge nem publicação)
