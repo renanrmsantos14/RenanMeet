@@ -1,13 +1,13 @@
 # Acabamento do app (fonte, logo, animações, otimização)
 
 - Nível: 2 (pedido amplo: identidade visual, todas as telas e desempenho)
-- Etapa: 5 de 7 Construir (tarefas 3 e 4)
-- Próximo passo: tarefas 3 e 4 com subagente; tarefa 5 em paralelo · sozinho
+- Etapa: 7 de 7 QA e merge
+- Próximo passo: Renan testa o PR (Linux e, se possível, Windows) e decide o merge · com você
 - Branch e PR: t3/app-completo-logo-animacoes · ainda não
 - Protótipo: logo B, M feito de onda sonora (SVG em `assets/logo.svg`, a criar na tarefa 2)
 - Go: 30/11/2026 09:12 por Renan (card)
 - PROD: ainda não
-- Atualizado: 30/11/2026 09:12
+- Atualizado: 30/11/2026 10:25
 
 ## Levantamento (fato verificado)
 - Fonte hoje: nenhuma definida; o Slint usa a fonte do sistema (Linux: Noto Sans; Windows: Segoe UI).
@@ -34,12 +34,17 @@
 | 2 | Logo: SVG, PNG, ícone da janela, barra lateral, bandeja (normal/gravando), .ico no .exe (`winresource`) | 0 | cenários 2 e 3 | prints da janela e da bandeja; .exe: build Windows | Sonnet | passou (local) janela e barra lateral; bandeja: `prints/t2-bandeja.png` (pixels); .exe: não provado (sem MSVC) |
 | 3 | Polimento: ícones nos botões, estados vazio/carregando/erro, boas-vindas | 1, 2 | cenários 5 e 6 | prints de cada estado | Sonnet | passou (local, Xvfb): `prints/t3-*.png` (ata, transcrição, falantes, vozes, ajustes, lista vazia, busca sem resultado, boas-vindas, processando, falhou, erro de banco, tema claro, 820 px). "Processando" sem botão (não existe cancelar); a 1180 px o título longo fica elidido |
 | 4 | Animações discretas (abas, lista, diálogos, botões, gravar) | 3 | cenário 4 | gravação/prints + bench sem redesenho parado | Sonnet | passou (local): `prints/t4-dialogo-{gravar,apagar}.png`; bench: 0 quadros parado em 5 telas; CPU 0 ticks em 10 s; RSS 28,4–30,7 mil KB; medianas contra o HEAD: 1º quadro 27,2 ms (26,7), Transcrição 4,0 (3,9), rolar 1,8 (1,7), Ata 14,9 (12,4); executável 23,37 MiB. Não provado: o movimento (sem vídeo), o pulso de gravação (não gravo áudio real), Windows. `/code-review high` fica para a tarefa 6 |
-| 5 | Player em fluxo: tocar enquanto converte | 0 (paralelo a 1–4) | cenário 7 | tempo até o 1º som em 1 h (seed_bench) | Sonnet | |
-| 6 | Medidas finais, revisão, `ux-audit` Fluxo, PR | 1–5 | cenário 8 | tabela antes/depois | Sonnet | |
+| 5 | Player em fluxo: tocar enquanto converte | 0 (paralelo a 1–4) | cenário 7 | tempo até o 1º som em 1 h (seed_bench) | Sonnet | passou (local): ▶ em ~13 ms (antes 12–14 s); arrastar para 50:00 logo no início ~10 s; `cargo test -p meet-app` cobre alcançar o fim do convertido e cancelar. Revisão: áudio vazio vira erro; paplay com erro avisa e não pula ao fim; retomada sem amostra repetida |
+| 6 | Medidas finais, revisão, `ux-audit` Fluxo, PR | 1–5 | cenário 8 | tabela antes/depois | Sonnet | passou (local): executável 23,36 MiB (≤ 23,5); RSS parado 28,4 MB sem seleção (≤ 30), 30,7 MB com a reunião de 1 h aberta; quadro: Ata 14,9 ms (acima dos 12 ms do cenário; antes 12,4), Transcrição 4,0, rolar 1,8; 0 redesenhos parado. Qualidade: 3 passadas de simplificação + `/code-review high --fix`; diálogo no fade não engole clique (`prints/q-clique-apos-fechar.png`). `ux-audit` Fluxo: Conditional Pass, 0 Critical/High (`.verificacao/2026-11-30-acabamento/ux/relatorio.md`) |
 
 ## Pendências e fora de escopo
-- Executável 22,6 MiB (antes 21,9) e RAM parado 30,1 MB com 151 reuniões do seed_bench (base diferente dos 26,5 MB do PR #7): medir na mesma base na tarefa 6.
-- Folga do executável é de só 0,13 MiB para o limite de 23,5 MiB (cenário 8): conferir depois da tarefa 5.
+- Aba Ata a 14,9 ms passa do limite de 12 ms do cenário 8 (antes 12,4): ainda fluido, mas fora do combinado.
+- Folga do executável: 0,14 MiB para o limite de 23,5 MiB.
+- Formatos não-Opus (wav, m4a, mp3, flac) convertem inteiros antes do play e não cancelam no meio.
+- `build.rs` usa `date`: no Windows o carimbo da versão pode sair vazio.
+- Boas-vindas aparece com o cofre indisponível e sem reuniões.
+- UX (anteriores a este PR): transcrição tocando não rola até a fala atual; trocar de reunião e voltar zera a posição do player.
+- Não provado: movimento das animações (sem vídeo), pulso de gravação, ícone do .exe e qualquer coisa no Windows.
 - Instalador, funções novas, Android, cores do tema.
 - Ícone do .exe: sem MSVC local; prova pelo build Windows.
 
