@@ -4,6 +4,24 @@
 > `crates/meet-app/examples/legenda.rs` (dados simulados) e os prints em `docs/features/ao-vivo/prints/`.
 > Preços pesquisados em 30/11/2026 nas páginas dos fornecedores e em comparadores; eles mudam, então confira antes de contratar.
 
+> **Situação: adiado (30/11/2026, decisão do Renan).** O uso real é a ata depois da reunião; o ao vivo não resolve um
+> problema de hoje. Fica registrado para retomar se a legenda durante a chamada passar a importar.
+>
+> **Conta da cota grátis da Groq** (limites de console.groq.com/docs/rate-limits em 30/11/2026, iguais para
+> `whisper-large-v3` e `-turbo`: 20 envios/min, 2.000/dia, 7.200 s de áudio/h, 28.800 s/dia, mínimo de 10 s cobrado por envio).
+> Estimativa com ~600 falas de ~6 s por hora:
+>
+> | Modo | Envios/h | Áudio contado/h | Cabe por dia |
+> |---|---|---|---|
+> | Ao vivo, uma fala por envio | ~600 | 3.600 a 6.000 s | ~3 h (trava no limite de envios/dia) |
+> | Ao vivo, trechos de 5 a 15 s cortados no silêncio | até 720 | até 7.200 s | ~2,7 h |
+> | Só no fim, blocos de 10 min (`CHUNK_SECS`) | 6 | 3.600 s | ~8 h |
+>
+> - No plano grátis o ao vivo **não custa dinheiro**; gasta mais cota (até ~1,7× os segundos e ~100× os envios).
+> - A legenda sai por frase, de 1 a 15 s depois da fala; não é palavra por palavra.
+> - Se voltar: a ata tem que reaproveitar o texto do ao vivo, senão a reunião é transcrita duas vezes e estoura o limite por hora.
+>   O Parakeet local (sem cota, menor atraso) é a alternativa a medir primeiro.
+
 ## Resumo
 
 - **O que muda**: hoje o RenanMeet grava e só depois transcreve, separa as vozes e gera a ata. O modo ao vivo põe uma

@@ -1,9 +1,9 @@
 # Estado: modo ao vivo (legenda, falantes, tradução)
 
 - **Nível**: 2 (feature grande), por enquanto só desenho.
-- **Etapa**: 0 de 5 (protótipo de interface) concluída em 30/11/2026, PR em rascunho. Desenho completo em `docs/ao-vivo.md`.
-- **Próximo passo**: o Renan responder às 3 decisões do fim de `docs/ao-vivo.md` (nuvem ou local, idioma da tradução, pagar por parcial);
-  depois, etapa 1 (legenda original pela Groq, por fala).
+- **Etapa**: 0 de 5 concluída em 30/11/2026. **Adiado** pelo Renan em 30/11/2026: o uso real é a ata depois da reunião.
+  PR #8 fechado sem merge; o ramo `feat/legenda-ao-vivo` fica guardado. Conta da cota grátis da Groq no topo de `docs/ao-vivo.md`.
+- **Próximo passo**: nenhum. Para retomar, reabrir o PR e medir o Parakeet local antes de escolher a Groq.
 
 ## Decisões tomadas sem o Renan (rever)
 1. Protótipo em Slint como `example` do `meet-app` (mesma pilha do app; não entra no executável publicado).
