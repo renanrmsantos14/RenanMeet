@@ -15,17 +15,9 @@ pub enum Cmd {
 
 pub const HOTKEY_TEXT: &str = "Ctrl+Alt+R";
 
-/// Ícone 32×32 RGBA: disco azul parado, vermelho gravando.
+/// Ícone 32×32 RGBA do logo: azul parado, vermelho gravando (gerados de `assets/logo*.svg`).
 fn icon_rgba(rec: bool) -> Vec<u8> {
-    let (r, g, b) = if rec { (229u8, 72u8, 77u8) } else { (79, 140, 255) };
-    let mut px = Vec::with_capacity(32 * 32 * 4);
-    for y in 0..32 {
-        for x in 0..32 {
-            let d = (((x as f32 - 15.5).powi(2) + (y as f32 - 15.5).powi(2)).sqrt() - 14.0).clamp(0.0, 1.0);
-            px.extend_from_slice(&[r, g, b, ((1.0 - d) * 255.0) as u8]);
-        }
-    }
-    px
+    if rec { include_bytes!("../assets/bandeja-gravando-32.rgba").to_vec() } else { include_bytes!("../assets/bandeja-32.rgba").to_vec() }
 }
 
 pub struct Tray {

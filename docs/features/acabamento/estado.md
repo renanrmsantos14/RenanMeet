@@ -1,8 +1,8 @@
 # Acabamento do app (fonte, logo, animações, otimização)
 
 - Nível: 2 (pedido amplo: identidade visual, todas as telas e desempenho)
-- Etapa: 5 de 7 Construir (tarefa 0)
-- Próximo passo: tarefa 0, prints e medidas de antes · sozinho
+- Etapa: 5 de 7 Construir (tarefas 3 e 4)
+- Próximo passo: tarefas 3 e 4 com subagente; tarefa 5 em paralelo · sozinho
 - Branch e PR: t3/app-completo-logo-animacoes · ainda não
 - Protótipo: logo B, M feito de onda sonora (SVG em `assets/logo.svg`, a criar na tarefa 2)
 - Go: 30/11/2026 09:12 por Renan (card)
@@ -29,15 +29,16 @@
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
-| 0 | Prints e medidas de antes (`verificar-app`) | — | todas as telas, RAM, binário, quadro | `prints/antes-*.png` + números aqui | — | |
-| 1 | Fonte Inter estática embutida + licença | 0 | cenário 1 | print com pesos | Sonnet | |
-| 2 | Logo: SVG, PNG, ícone da janela, barra lateral, bandeja (normal/gravando), .ico no .exe (`winresource`) | 0 | cenários 2 e 3 | prints da janela e da bandeja; .exe: build Windows | Sonnet | |
+| 0 | Prints e medidas de antes (`verificar-app`) | — | todas as telas, RAM, binário, quadro | `prints/antes-*.png` + números aqui | — | antes = prints de `docs/features/app-completo/prints` e `ui-rapida` (UI atual) e números do PR #7; não refeitos |
+| 1 | Fonte Inter estática embutida + licença | 0 | cenário 1 | print com pesos | Sonnet | passou (local): `prints/t1-t2-fonte-logo.png`, pesos 400/600/800 distintos; Inter recortada para latim, 4 × 60 KB |
+| 2 | Logo: SVG, PNG, ícone da janela, barra lateral, bandeja (normal/gravando), .ico no .exe (`winresource`) | 0 | cenários 2 e 3 | prints da janela e da bandeja; .exe: build Windows | Sonnet | passou (local) janela e barra lateral; bandeja: `prints/t2-bandeja.png` (pixels); .exe: não provado (sem MSVC) |
 | 3 | Polimento: ícones nos botões, estados vazio/carregando/erro, boas-vindas | 1, 2 | cenários 5 e 6 | prints de cada estado | Sonnet | |
 | 4 | Animações discretas (abas, lista, diálogos, botões, gravar) | 3 | cenário 4 | gravação/prints + bench sem redesenho parado | Sonnet | |
 | 5 | Player em fluxo: tocar enquanto converte | 0 (paralelo a 1–4) | cenário 7 | tempo até o 1º som em 1 h (seed_bench) | Sonnet | |
 | 6 | Medidas finais, revisão, `ux-audit` Fluxo, PR | 1–5 | cenário 8 | tabela antes/depois | Sonnet | |
 
 ## Pendências e fora de escopo
+- Executável 22,6 MiB (antes 21,9) e RAM parado 30,1 MB com 151 reuniões do seed_bench (base diferente dos 26,5 MB do PR #7): medir na mesma base na tarefa 6.
 - Instalador, funções novas, Android, cores do tema.
 - Ícone do .exe: sem MSVC local; prova pelo build Windows.
 

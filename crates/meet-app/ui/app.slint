@@ -1,3 +1,7 @@
+import "../../../assets/fonts/Inter-Regular.ttf";
+import "../../../assets/fonts/Inter-SemiBold.ttf";
+import "../../../assets/fonts/Inter-Bold.ttf";
+import "../../../assets/fonts/Inter-ExtraBold.ttf";
 import { LineEdit, Switch, Slider, ScrollView, ListView, Palette } from "std-widgets.slint";
 export { Palette }
 
@@ -199,7 +203,9 @@ export component App inherits Window {
     min-height: 520px;
     preferred-width: 1180px;
     preferred-height: 760px;
+    icon: @image-url("../../../assets/logo.svg");
     background: Theme.bg;
+    default-font-family: "Inter";
     default-font-size: 14px;
 
     // estado geral
@@ -312,11 +318,9 @@ export component App inherits Window {
                 spacing: 12px;
                 HorizontalLayout {
                     spacing: 10px;
-                    Rectangle {
+                    Image {
                         width: 26px; height: 26px; y: 2px;
-                        border-radius: 8px;
-                        background: Theme.accent;
-                        Rectangle { width: 8px; height: 8px; border-radius: 4px; background: white; }
+                        source: root.recording ? @image-url("../../../assets/logo-gravando.svg") : @image-url("../../../assets/logo.svg");
                     }
                     Text { text: "RenanMeet"; font-size: 17px; font-weight: 800; color: Theme.text; vertical-alignment: center; }
                     Rectangle { horizontal-stretch: 1; }
