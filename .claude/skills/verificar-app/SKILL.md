@@ -42,6 +42,13 @@ Referência (escala 1, este desktop): 1º quadro ~27 ms, aba Transcrição ~3 ms
 Algo na casa de 100 ms ou mais numa dessas linhas é regressão: lista sem `ListView`, recarga inteira do detalhe ou trabalho pesado na thread da UI.
 Não use `animation-tick()` em indicador de andamento: redesenha a janela a cada quadro enquanto ele estiver visível.
 
+## Protótipo da legenda ao vivo (docs/ao-vivo.md)
+`cargo test -p meet-app --example legenda` (lógica: nome provisório até ~2 s de fala, voz desconhecida fica "Falante N",
+tradução só depois da frase fechar, no máximo 3 frases). Prints no Xvfb: abrir `target/debug/examples/legenda --opaco --pular <s> [--idioma en|es] [--sem-original]`,
+`xdotool windowmove <id> 150 460` e `import -window root`; para ter algo atrás, `display -title Chamada -geometry +0+0 <png>` antes
+(`display -window root` não funciona no Xvfb). Sem compositor a transparência sai preta: por isso `--opaco`.
+`pkill -x legenda` (nunca `pkill -f`, que mata o próprio shell se o comando contiver o nome).
+
 ## Armadilhas
 - Clicar em "Começar a gravar" no desktop grava o microfone de verdade: pare na hora e apague a reunião de teste.
 - `pkill renanmeet` antes de reabrir (o app fica na bandeja ao fechar a janela).
