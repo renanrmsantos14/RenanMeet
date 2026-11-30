@@ -46,8 +46,12 @@ impl Conversion {
         self.done.load(Ordering::SeqCst)
     }
 
+    fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::SeqCst)
+    }
+
     fn secs(&self) -> f64 {
-        self.bytes.load(Ordering::SeqCst) as f64 / BYTES_PER_SEC as f64
+        self.bytes() as f64 / BYTES_PER_SEC as f64
     }
 
     /// Converte em blocos; chama `ready` uma vez, assim que os primeiros segundos estão no disco.
@@ -82,7 +86,7 @@ impl Conversion {
             }
             Ok(())
         })?;
-        if self.bytes.load(Ordering::SeqCst) == 0 {
+        if self.bytes() == 0 {
             bail!("o áudio da reunião está vazio");
         }
         if let Some(r) = ready.take() {
@@ -163,7 +167,7 @@ impl Player {
             let (read, from) = (r.file.stream_position().unwrap_or(0) & !1, r.from_byte);
             self.child = None;
             let Some(c) = &self.conv else { return Ok(()) };
-            let more = !c.done() || read < c.bytes.load(Ordering::SeqCst);
+            let more = !c.done() || read < c.bytes();
             if status.map(|s| s.success()).unwrap_or(false) && read > from && more {
                 // alcançou o fim do que existia: continua dali quando houver mais
                 self.offset = read as f64 / BYTES_PER_SEC as f64;
@@ -306,7 +310,6 @@ mod tests {
         settle(&mut p);
         add(1, 4);
         conv.done.store(true, Ordering::SeqCst);
-        settle(&mut p); // consome o resto
         settle(&mut p);
         assert!(!p.playing());
         assert_eq!(p.position(), 8.0);

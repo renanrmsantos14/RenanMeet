@@ -494,10 +494,13 @@ impl Ctx {
 
     fn audio_prepared(&mut self, conv: Arc<player::Conversion>, res: Result<(), String>) {
         // preparo já descartado (trocou de reunião, apagou, reprocessou)
-        if !self.audio_loading.as_ref().is_some_and(|(_, c)| Arc::ptr_eq(c, &conv)) {
-            return;
-        }
-        let Some((id, _)) = self.audio_loading.take() else { return };
+        let id = match self.audio_loading.take() {
+            Some((id, c)) if Arc::ptr_eq(&c, &conv) => id,
+            other => {
+                self.audio_loading = other;
+                return;
+            }
+        };
         self.ui().set_audio_loading(false);
         let pending = self.audio_pending.take();
         let Some(saved) = self.cur.as_ref().filter(|c| c.meeting.id == id && self.ui().get_has_audio()).map(|c| c.meeting.duration_secs) else {
