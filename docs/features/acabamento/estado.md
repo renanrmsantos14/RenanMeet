@@ -3,7 +3,7 @@
 - Nível: 2 (pedido amplo: identidade visual, todas as telas e desempenho)
 - Etapa: 7 de 7 QA e merge
 - Próximo passo: Renan testa o PR (Linux e, se possível, Windows) e decide o merge · com você
-- Branch e PR: t3/app-completo-logo-animacoes · ainda não
+- Branch e PR: t3/app-completo-logo-animacoes · #13 (rascunho)
 - Protótipo: logo B, M feito de onda sonora (SVG em `assets/logo.svg`, a criar na tarefa 2)
 - Go: 30/11/2026 09:12 por Renan (card)
 - PROD: ainda não
@@ -49,4 +49,6 @@
 - Ícone do .exe: sem MSVC local; prova pelo build Windows.
 
 ## Retro
--
+- Funcionou: subagentes em paralelo (UI × player) e merge sem retrabalho; bench e Xvfb deram números e prints sem pedir nada ao Renan.
+- Armadilhas: renderizador por software do Slint não aplica peso de fonte variável (usar arquivos estáticos); escala ao apertar não funciona (encolher o fundo 1 px); `xdotool type` só chega com `--window`.
+- Melhorar: medir a aba Ata no começo e travar o limite no bench; tocar áudio de teste sempre no null-sink.
