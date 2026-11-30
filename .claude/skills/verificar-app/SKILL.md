@@ -19,6 +19,9 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
    versão `vX.Y.Z · dd/mm/aaaa HH:mm` no canto em todas as telas, tema claro e escuro (campos legíveis nos dois).
    Estados: lista vazia ("Nenhuma reunião ainda"), busca sem resultado ("Nada encontrado"), erro de leitura do banco, ata/transcrição
    "Gerando…"/"Transcrevendo…" durante o processamento e "falhou" com "Tentar de novo"; player mostra "Preparando o áudio…" sem travar a janela.
+   Player em fluxo (reunião longa do `seed_bench`): o ▶ toca em menos de 1 s; arrastar para um ponto ainda não convertido mostra
+   "Preparando o áudio…" e toca dali quando a conversão chega; trocar de reunião no meio não deixa `play-*.raw` em `<dados>/tmp`
+   (`cargo test -p meet-app` cobre o `paplay` alcançando o fim do que já foi convertido).
 3b. "Ficou no ar": dados de `seed_lacunas` com a ata gerada (ver `verificar-transcricao`). Na aba Ata, a caixa amarela vem logo após o Resumo
    com a contagem, rótulo do tipo e pílula "▶ mm:ss"; clicar na pílula (ou na linha) toca daquele ponto (`pgrep paplay`, player no horário),
    inclusive com o áudio já tocando (pula, sem abrir 2º `paplay`). Lacuna sem trecho mostra "sem trecho" e não é clicável.
@@ -42,7 +45,10 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
 ## Desempenho (medição sem tela)
 `cargo build --release -p meet-app --features bench`, depois `RENANMEET_DATA_DIR=<pasta> cargo run --release -p meet-core --example seed_bench`
 (150 reuniões + uma de 1 h com 1.200 falas e áudio) e `RENANMEET_DATA_DIR=<pasta> RENANMEET_GROQ_KEY=x target/release/renanmeet bench [escala]`.
-Referência (escala 1, este desktop): 1º quadro ~27 ms, aba Transcrição ~3 ms, rolar ~1,5 ms, marcar tarefa <1 ms, play com interface parada ~0,1 ms.
+Referência (escala 1, este desktop): 1º quadro ~27 ms, aba Transcrição ~3 ms, rolar ~1,5 ms, marcar tarefa <1 ms, play com interface parada ~0,1 ms, áudio de 1 h pronto e `paplay` iniciado em ~13 ms,
+arrastar para 50:00 logo no começo ~10 s (a conversão inteira leva ~12 s).
+O bench toca o áudio sintético: para não sair som, `M=$(pactl load-module module-null-sink sink_name=rm_bench_null)`,
+rodar com `PULSE_SINK=rm_bench_null` e depois `pactl unload-module $M`.
 Algo na casa de 100 ms ou mais numa dessas linhas é regressão: lista sem `ListView`, recarga inteira do detalhe ou trabalho pesado na thread da UI.
 Não use `animation-tick()` em indicador de andamento: redesenha a janela a cada quadro enquanto ele estiver visível.
 
