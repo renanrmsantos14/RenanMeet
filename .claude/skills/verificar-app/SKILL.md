@@ -33,6 +33,9 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
 4. Gravar: botão Gravar → "Começar a gravar" → indicador "Gravando · mm:ss" com níveis → Parar. A reunião aparece, vai para "processando"
    e termina em "pronta" (com Groq de verdade) ou "falhou" com a mensagem clara (chave falsa → 401). Nunca fica presa.
 5. Overlays: clicar fora do diálogo fecha; Esc fecha os dois diálogos (gravação e apagar); apagar pede confirmação e a reunião continua se cancelar.
+   Durante o fade de saída (180 ms) o diálogo não engole clique: `xdotool mousemove <Cancelar> click 1 sleep 0.05 mousemove <item da lista> click 1` seleciona a reunião.
+   `paplay` que sai com erro (sem servidor de som) mostra o aviso "o áudio parou" e mantém a posição; não pode pular para o fim.
+   Para não tocar nos alto-falantes reais, crie o null-sink antes de apertar ▶ (veja Referências).
    Sem gerenciador de janelas o X não dá foco ao app: `xdotool windowfocus $(xdotool search --name RenanMeet | head -1)` antes de `key`/`type`; para digitar, clicar no campo antes.
    Instância única: rodar `target/release/renanmeet` de novo com o app aberto imprime "O RenanMeet já está aberto" e sai.
 6. Atalho: `xdotool key ctrl+alt+r` abre o diálogo de gravação (ou para a gravação em curso).
