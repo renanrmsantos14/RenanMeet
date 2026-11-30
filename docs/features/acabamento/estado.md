@@ -1,10 +1,10 @@
 # Acabamento do app (fonte, logo, animações, otimização)
 
 - Nível: 2 (pedido amplo: identidade visual, todas as telas e desempenho)
-- Etapa: 2 de 7 Protótipo (logo)
-- Próximo passo: Renan escolhe a variação de logo · com você
+- Etapa: 4 de 7 Go
+- Próximo passo: Renan dá o Go no card · com você
 - Branch e PR: t3/app-completo-logo-animacoes · ainda não
-- Protótipo: pendente
+- Protótipo: logo B, M feito de onda sonora (SVG em `assets/logo.svg`, a criar na tarefa 2)
 - Go: pendente
 - PROD: ainda não
 - Atualizado: 30/11/2026 09:07
@@ -23,13 +23,23 @@
 | 30/11/2026 | "Completo" = polimento das telas (ícones, estados vazio/carregando/erro, boas-vindas) + ícone em janela, bandeja, instalador e .exe | Escolha no card | Renan (card) |
 | 30/11/2026 | Animações discretas, 150–250 ms, sem custo de CPU parado | Escolha no card | Renan (card) |
 | 30/11/2026 | Otimização: tocar áudio sem esperar a conversão inteira (streaming) | Acaba com ~12 s de espera em 1 h | Renan (card) |
+| 30/11/2026 | Logo B: M feito de onda sonora, gradiente #6f9bff→#3d6bf0 | Escolha entre 3 variações | Renan (card) |
+| 30/11/2026 | Instalador fora de escopo: release entrega só o executável | Assumi; não existe instalador hoje | Claude (assumido) |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
+| 0 | Prints e medidas de antes (`verificar-app`) | — | todas as telas, RAM, binário, quadro | `prints/antes-*.png` + números aqui | — | |
+| 1 | Fonte Inter estática embutida + licença | 0 | cenário 1 | print com pesos | Sonnet | |
+| 2 | Logo: SVG, PNG, ícone da janela, barra lateral, bandeja (normal/gravando), .ico no .exe (`winresource`) | 0 | cenários 2 e 3 | prints da janela e da bandeja; .exe: build Windows | Sonnet | |
+| 3 | Polimento: ícones nos botões, estados vazio/carregando/erro, boas-vindas | 1, 2 | cenários 5 e 6 | prints de cada estado | Sonnet | |
+| 4 | Animações discretas (abas, lista, diálogos, botões, gravar) | 3 | cenário 4 | gravação/prints + bench sem redesenho parado | Sonnet | |
+| 5 | Player em fluxo: tocar enquanto converte | 0 (paralelo a 1–4) | cenário 7 | tempo até o 1º som em 1 h (seed_bench) | Sonnet | |
+| 6 | Medidas finais, revisão, `ux-audit` Fluxo, PR | 1–5 | cenário 8 | tabela antes/depois | Sonnet | |
 
 ## Pendências e fora de escopo
--
+- Instalador, funções novas, Android, cores do tema.
+- Ícone do .exe: sem MSVC local; prova pelo build Windows.
 
 ## Retro
 -
