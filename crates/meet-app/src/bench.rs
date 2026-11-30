@@ -39,6 +39,32 @@ impl Screen {
         ms(t)
     }
 
+    /// Deixa as animações terminarem e conta os quadros redesenhados em 1 s sem mexer em nada (esperado: 0).
+    fn idle(&mut self, ctx: &Rc<RefCell<Ctx>>) -> (usize, bool) {
+        self.settle();
+        let mut drawn = 0;
+        let until = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < until {
+            ctx.borrow_mut().poll();
+            slint::platform::update_timers_and_animations();
+            let (buf, width) = (&mut self.buf, self.width);
+            drawn += usize::from(self.w.draw_if_needed(|r| {
+                r.render(buf, width);
+            }));
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        (drawn, self.w.window().has_active_animations())
+    }
+
+    /// Deixa as animações de entrada terminarem antes de medir.
+    fn settle(&mut self) {
+        let until = Instant::now() + Duration::from_millis(600);
+        while Instant::now() < until {
+            self.frame();
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    }
+
     fn scroll(&mut self, x: f32, y: f32, dy: f32) {
         let position = LogicalPosition::new(x, y);
         self.w.dispatch_event(WindowEvent::PointerMoved { position });
@@ -98,11 +124,13 @@ pub fn run() -> Result<()> {
     let f = sc.frame();
     println!("abrir a reunião de 1 h (aba Ata): {:.1} ms (estado {a:.1} + quadro {f:.1})", a + f);
 
+    sc.settle();
     let t = Instant::now();
     ui.set_tab("transcricao".into());
     let f = sc.frame();
     println!("trocar para a aba Transcrição (1.200 falas): {:.1} ms · RAM {:.1} MB", ms(t).max(f), rss_mb());
 
+    sc.settle();
     let mut v = vec![];
     for i in 0..40 {
         sc.scroll(760.0, 420.0, if i < 20 { -160.0 } else { 160.0 });
@@ -145,24 +173,50 @@ pub fn run() -> Result<()> {
     }
     println!("buscar (FTS + lista): {}", stats(&v));
 
+    for (view, tab) in [("reuniao", "ata"), ("reuniao", "transcricao"), ("reuniao", "falantes"), ("vozes", "ata"), ("config", "ata")] {
+        ui.invoke_set_view(view.into());
+        ui.set_tab(tab.into());
+        let (drawn, animating) = sc.idle(&ctx);
+        println!("parado em {view}/{tab}: {drawn} quadros em 1 s · animação ativa: {animating}");
+    }
+    ui.invoke_set_view("reuniao".into());
+    sc.frame();
+
     // play: o tempo que a interface fica parada até devolver o controle (o app real não desenha nesse meio)
     let t = Instant::now();
     ui.invoke_toggle_play();
     let blocked = ms(t);
-    let mut ready = None;
-    let until = Instant::now() + Duration::from_secs(60);
-    while Instant::now() < until {
-        ctx.borrow_mut().poll();
-        sc.frame();
-        if ctx.borrow_mut().player.duration > 0.0 {
-            ready = Some(ms(t));
-            break;
+    // espera (no máx. 60 s) a condição, rodando o mesmo `poll` do app
+    let wait = |sc: &mut Screen, t: Instant, cond: &dyn Fn(&Ctx) -> bool| {
+        while t.elapsed() < Duration::from_secs(60) {
+            ctx.borrow_mut().poll();
+            sc.frame();
+            if cond(&ctx.borrow()) {
+                return ms(t);
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    println!("dar play na reunião de 1 h: interface parada {blocked:.1} ms · áudio pronto em {:.1} ms", ready.unwrap_or(f64::NAN));
+        f64::NAN
+    };
+    let ready = wait(&mut sc, t, &|c| c.player.duration() > 0.0);
+    let sound = wait(&mut sc, t, &|c| c.player.playing() && !c.player.waiting());
+    println!("dar play na reunião de 1 h: interface parada {blocked:.1} ms · áudio pronto em {ready:.1} ms · paplay iniciado em {sound:.1} ms");
+    // arrastar para perto do fim, ainda não convertido
+    let t2 = Instant::now();
+    ui.invoke_seek(3000.0);
+    let far = wait(&mut sc, t2, &|c| c.player.playing() && !c.player.waiting());
+    println!("arrastar para 50:00 durante a conversão: tocando em {far:.1} ms (posição {:.0} s)", ctx.borrow().player.position());
+    ctx.borrow_mut().drop_audio();
+    // cancelar: trocar de reunião no meio de uma conversão não deixa arquivo nem thread
+    ui.invoke_toggle_play();
+    wait(&mut sc, Instant::now(), &|c| c.player.duration() > 0.0);
+    ui.invoke_select("leve-000".into());
+    std::thread::sleep(Duration::from_millis(500));
+    let left = std::fs::read_dir(data_dir().join("tmp")).map(|d| d.count()).unwrap_or(0);
+    let threads = std::fs::read_dir("/proc/self/task").map(|d| d.count()).unwrap_or(0);
+    println!("trocar de reunião no meio da conversão: {left} arquivo(s) em tmp, {threads} thread(s)");
     let mut c = ctx.borrow_mut();
-    c.player.unload();
+    c.drop_audio();
     println!("RAM final: {:.1} MB", rss_mb());
     Ok(())
 }
