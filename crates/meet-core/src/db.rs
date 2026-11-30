@@ -82,12 +82,44 @@ pub struct Task {
     pub done: bool,
 }
 
+/// Por que a lacuna entrou: valor ou data ditos de dois jeitos, tarefa sem responsável, ou apontada pela IA.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum GapKind {
+    Valor,
+    Data,
+    Responsavel,
+    Vago,
+}
+
+impl GapKind {
+    /// Rótulo curto, igual na tela e no Markdown.
+    pub fn label(self) -> &'static str {
+        match self {
+            GapKind::Valor => "Valor",
+            GapKind::Data => "Data",
+            GapKind::Responsavel => "Sem responsável",
+            GapKind::Vago => "Vago",
+        }
+    }
+}
+
+/// Ponto em que a reunião ficou vaga ("Ficou no ar"); `at` é o início da fala, para tocar dali.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Gap {
+    pub kind: GapKind,
+    pub text: String,
+    pub at: Option<f64>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Minutes {
     pub summary: String,
     pub decisions: Vec<String>,
     pub open_points: Vec<String>,
     pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub gaps: Vec<Gap>,
 }
 
 #[derive(Debug, Clone)]
@@ -129,7 +161,7 @@ CREATE TABLE IF NOT EXISTS speaker(
   PRIMARY KEY(meeting_id, cluster));
 CREATE TABLE IF NOT EXISTS minutes(
   meeting_id TEXT PRIMARY KEY REFERENCES meeting(id) ON DELETE CASCADE,
-  summary TEXT NOT NULL, decisions TEXT NOT NULL, open_points TEXT NOT NULL);
+  summary TEXT NOT NULL, decisions TEXT NOT NULL, open_points TEXT NOT NULL, gaps TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS task(
   id INTEGER PRIMARY KEY, meeting_id TEXT NOT NULL REFERENCES meeting(id) ON DELETE CASCADE,
   text TEXT NOT NULL, assignee TEXT, due TEXT, done INTEGER NOT NULL DEFAULT 0);
@@ -188,6 +220,16 @@ impl Db {
 
     fn init(c: Connection) -> Result<Self> {
         c.execute_batch(SCHEMA).context("criar o esquema do banco")?;
+        // banco de antes do "Ficou no ar": a coluna entra vazia, as atas salvas continuam iguais
+        let has_gaps: bool = c.query_row("SELECT count(*) FROM pragma_table_info('minutes') WHERE name='gaps'", [], |r| r.get::<_, i64>(0))? > 0;
+        if !has_gaps {
+            // outro processo (app e meetcli) pode ter criado a coluna entre a consulta e o ALTER
+            if let Err(e) = c.execute_batch("ALTER TABLE minutes ADD COLUMN gaps TEXT NOT NULL DEFAULT '[]'") {
+                if !e.to_string().contains("duplicate column") {
+                    return Err(e).context("adicionar a coluna gaps");
+                }
+            }
+        }
         Ok(Self { c })
     }
 
@@ -286,9 +328,9 @@ impl Db {
     pub fn save_minutes(&mut self, id: &str, m: &Minutes) -> Result<()> {
         let tx = self.c.transaction()?;
         tx.execute(
-            "INSERT INTO minutes(meeting_id, summary, decisions, open_points) VALUES(?1,?2,?3,?4)
-             ON CONFLICT(meeting_id) DO UPDATE SET summary=?2, decisions=?3, open_points=?4",
-            params![id, m.summary, serde_json::to_string(&m.decisions)?, serde_json::to_string(&m.open_points)?],
+            "INSERT INTO minutes(meeting_id, summary, decisions, open_points, gaps) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(meeting_id) DO UPDATE SET summary=?2, decisions=?3, open_points=?4, gaps=?5",
+            params![id, m.summary, serde_json::to_string(&m.decisions)?, serde_json::to_string(&m.open_points)?, serde_json::to_string(&m.gaps)?],
         )?;
         tx.execute("DELETE FROM task WHERE meeting_id=?1", [id])?;
         {
@@ -302,16 +344,23 @@ impl Db {
     }
 
     pub fn minutes(&self, id: &str) -> Result<Option<Minutes>> {
-        let head: Option<(String, String, String)> = self
+        let head: Option<(String, String, String, String)> = self
             .c
-            .query_row("SELECT summary, decisions, open_points FROM minutes WHERE meeting_id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_row("SELECT summary, decisions, open_points, gaps FROM minutes WHERE meeting_id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()?;
-        let Some((summary, decisions, open_points)) = head else { return Ok(None) };
+        let Some((summary, decisions, open_points, gaps)) = head else { return Ok(None) };
         let mut st = self.c.prepare("SELECT text, assignee, due, done FROM task WHERE meeting_id=?1 ORDER BY id")?;
         let tasks = st
             .query_map([id], |r| Ok(Task { text: r.get(0)?, assignee: r.get(1)?, due: r.get(2)?, done: r.get(3)? }))?
             .collect::<Result<_, _>>()?;
-        Ok(Some(Minutes { summary, decisions: serde_json::from_str(&decisions)?, open_points: serde_json::from_str(&open_points)?, tasks }))
+        Ok(Some(Minutes {
+            summary,
+            decisions: serde_json::from_str(&decisions)?,
+            open_points: serde_json::from_str(&open_points)?,
+            tasks,
+            // lacuna ilegível (ex.: tipo de uma versão mais nova) não pode esconder a ata inteira
+            gaps: serde_json::from_str(&gaps).unwrap_or_default(),
+        }))
     }
 
     /// Busca no título e no texto falado (sem acento, por prefixo). Uma linha por reunião.
@@ -401,6 +450,25 @@ mod tests {
     }
 
     #[test]
+    fn banco_antigo_ganha_a_coluna_gaps_sem_perder_a_ata() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE meeting(id TEXT PRIMARY KEY, title TEXT NOT NULL, started_at TEXT NOT NULL);
+             CREATE TABLE minutes(meeting_id TEXT PRIMARY KEY, summary TEXT NOT NULL, decisions TEXT NOT NULL, open_points TEXT NOT NULL);
+             INSERT INTO meeting VALUES('a', 'R', '2026-01-01');
+             INSERT INTO minutes VALUES('a', 'Resumo antigo', '[\"D1\"]', '[]');",
+        )
+        .unwrap();
+        let mut db = Db::init(c).unwrap();
+        let m = db.minutes("a").unwrap().unwrap();
+        assert_eq!((m.summary.as_str(), m.decisions.len(), m.gaps.len()), ("Resumo antigo", 1, 0));
+        let novo = Minutes { gaps: vec![Gap { kind: GapKind::Vago, text: "X".into(), at: None }], ..m };
+        db.save_minutes("a", &novo).unwrap();
+        assert_eq!(db.minutes("a").unwrap().unwrap(), novo);
+        assert!(Db::init(db.c).is_ok(), "abrir de novo não tenta criar a coluna outra vez");
+    }
+
+    #[test]
     fn falante_ata_e_apagar_em_cascata() {
         let mut db = Db::memory().unwrap();
         db.create_meeting(&meeting("a", "R")).unwrap();
@@ -416,6 +484,7 @@ mod tests {
             decisions: vec!["D1".into()],
             open_points: vec![],
             tasks: vec![Task { text: "Enviar proposta".into(), assignee: Some("Ana".into()), due: None, done: false }],
+            gaps: vec![Gap { kind: GapKind::Valor, text: "R$ 450 ou R$ 480?".into(), at: Some(25.0) }],
         };
         db.save_minutes("a", &m).unwrap();
         db.save_minutes("a", &m).unwrap();

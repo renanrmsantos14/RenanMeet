@@ -16,6 +16,8 @@ export global Theme {
     out property <color> danger: #ef5159;
     out property <color> ok: #36b37e;
     out property <color> warn: #f5a524;
+    // texto em tom de aviso: no tema claro o amarelo puro fica ilegível
+    out property <color> warn-text: dark ? warn : #8a5a00;
     out property <length> radius: 10px;
 }
 
@@ -54,6 +56,14 @@ export struct TaskRow {
     text: string,
     who: string,
     done: bool,
+}
+
+// ponto em que a reunião ficou vaga; at < 0 = sem fala para tocar
+export struct GapRow {
+    kind: string,
+    text: string,
+    time: string,
+    at: float,
 }
 
 // ---------- peças ----------
@@ -219,6 +229,7 @@ export component App inherits Window {
     in property <[string]> d-decisions;
     in property <[string]> d-open;
     in property <[TaskRow]> d-tasks;
+    in property <[GapRow]> d-gaps;
     in property <[Line]> lines;
     in property <[SpeakerRow]> speakers;
     in-out property <string> tab: "ata";
@@ -286,7 +297,7 @@ export component App inherits Window {
 
     property <length> side-w: root.width < 980px ? 264px : 304px;
     // a ata pode vir sem resumo e ainda ter decisões, tarefas ou pontos em aberto
-    property <bool> has-ata: root.d-summary != "" || root.d-decisions.length > 0 || root.d-tasks.length > 0 || root.d-open.length > 0;
+    property <bool> has-ata: root.d-summary != "" || root.d-decisions.length > 0 || root.d-tasks.length > 0 || root.d-open.length > 0 || root.d-gaps.length > 0;
     property <bool> narrow: root.width - side-w < 700px;
 
     HorizontalLayout {
@@ -500,6 +511,52 @@ export component App inherits Window {
                                 spacing: 8px;
                                 Label { text: "RESUMO"; }
                                 Text { text: root.d-summary; color: Theme.text; wrap: word-wrap; font-size: 14px; }
+                            }
+                            // a ata aponta onde a reunião foi vaga, em vez de soar confiante
+                            if root.d-gaps.length > 0: Rectangle {
+                                border-radius: Theme.radius;
+                                background: Theme.warn.with-alpha(Theme.dark ? 0.08 : 0.10);
+                                border-width: 1px;
+                                border-color: Theme.warn.with-alpha(0.28);
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 4px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Label { text: "FICOU NO AR"; color: Theme.warn-text; vertical-alignment: center; }
+                                        Text { text: root.d-gaps.length; color: Theme.subtle; font-size: 12px; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text { text: "Onde a reunião foi vaga. Ouça o trecho e confirme antes de seguir."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                    for g in root.d-gaps: Rectangle {
+                                        border-radius: 8px;
+                                        background: gta.has-hover && g.at >= 0 ? Theme.hover.with-alpha(0.6) : transparent;
+                                        HorizontalLayout {
+                                            padding: 6px;
+                                            spacing: 10px;
+                                            Rectangle {
+                                                width: 78px; height: 24px; // cabe "▶ 1:02:05"
+                                                border-radius: 12px;
+                                                background: g.at >= 0 ? Theme.accent-soft : transparent;
+                                                border-width: g.at >= 0 ? 0 : 1px;
+                                                border-color: Theme.line;
+                                                Text {
+                                                    text: g.at >= 0 ? "▶ " + g.time : "sem trecho";
+                                                    color: g.at >= 0 ? Theme.accent : Theme.subtle;
+                                                    font-size: g.at >= 0 ? 12px : 10px;
+                                                    font-weight: 700;
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text { text: g.kind; color: Theme.warn-text; font-size: 11px; font-weight: 700; }
+                                                Text { text: g.text; color: Theme.text; wrap: word-wrap; }
+                                            }
+                                        }
+                                        gta := TouchArea { enabled: g.at >= 0; clicked => { root.seek-line(g.at); } mouse-cursor: g.at >= 0 ? pointer : default; }
+                                    }
+                                }
                             }
                             if root.d-decisions.length > 0: VerticalLayout {
                                 spacing: 8px;

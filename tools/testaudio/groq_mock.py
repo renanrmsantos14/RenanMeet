@@ -3,14 +3,16 @@
 
 Uso: groq_mock.py <verdade.json> [porta]
 O STT devolve os trechos da verdade (início/fim reais, texto "[Falante] frase N"); o chat devolve uma
-ata fixa. Escreve a porta em stdout e fica no ar até ser morta. Só aceita um áudio de um bloco (< 10 min).
+ata fixa (ou a de `GROQ_MOCK_ATA=<arquivo.json>`, para a reunião fictícia de `seed_lacunas`). Escreve a porta em stdout e fica no ar até ser morta. Só aceita um áudio de um bloco (< 10 min).
 """
-import json, sys
+import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 truth = json.load(open(sys.argv[1]))
 ATA = {"resumo": "Reunião de teste com duas pessoas.", "decisoes": ["Seguir com o plano A"],
        "pendencias": ["Definir o prazo"], "tarefas": [{"texto": "Enviar a proposta", "responsavel": "Ana", "prazo": None}]}
+if os.environ.get("GROQ_MOCK_ATA"):
+    ATA = json.load(open(os.environ["GROQ_MOCK_ATA"], encoding="utf-8"))
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass

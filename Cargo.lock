@@ -2815,7 +2815,7 @@ dependencies = [
 
 [[package]]
 name = "meet-app"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2830,7 +2830,7 @@ dependencies = [
 
 [[package]]
 name = "meet-core"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "bzip2",

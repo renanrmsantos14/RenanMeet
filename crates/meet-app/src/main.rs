@@ -315,6 +315,17 @@ impl Ctx {
                 ui.set_d_summary((&mi.summary).into());
                 ui.set_d_decisions(strings(&mi.decisions));
                 ui.set_d_open(strings(&mi.open_points));
+                ui.set_d_gaps(ModelRc::new(VecModel::from(
+                    mi.gaps
+                        .iter()
+                        .map(|g| GapRow {
+                            kind: g.kind.label().into(),
+                            text: (&g.text).into(),
+                            time: g.at.map(fmt_time).unwrap_or_default().into(),
+                            at: g.at.map_or(-1.0, |t| t as f32),
+                        })
+                        .collect::<Vec<_>>(),
+                )));
                 ui.set_d_tasks(ModelRc::new(VecModel::from(
                     mi.tasks
                         .iter()
@@ -330,6 +341,7 @@ impl Ctx {
                 ui.set_d_summary("".into());
                 ui.set_d_decisions(strings(&[]));
                 ui.set_d_open(strings(&[]));
+                ui.set_d_gaps(ModelRc::new(VecModel::from(Vec::<GapRow>::new())));
                 ui.set_d_tasks(ModelRc::new(VecModel::from(Vec::<TaskRow>::new())));
             }
         }

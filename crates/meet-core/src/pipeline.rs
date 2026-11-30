@@ -9,6 +9,7 @@ use crate::audio::decode::{load_16k, write_opus_mono_16k, Channel};
 use crate::clock::now_sp;
 use crate::db::{Db, Meeting, Segment, Speaker, Stage};
 use crate::groq::{self, Groq};
+use crate::gaps;
 use crate::minutes::{self, transcript_text};
 use crate::paths::meeting_dir;
 use crate::transcribe;
@@ -141,7 +142,8 @@ fn run(db: &mut Db, id: &str, cfg: &ProcessConfig, voices: &VoiceStore, sherpa: 
 
 fn make_minutes(db: &mut Db, id: &str, groq: &Groq, model: &str, segments: &[Segment], speakers: &[Speaker], on_step: &mut impl FnMut(Step)) -> Result<()> {
     let text = transcript_text(segments, speakers);
-    let m = minutes::generate(groq, model, &text, |d, t| on_step(Step::Minutes(d, t)))?;
+    let mut m = minutes::generate(groq, model, &text, |d, t| on_step(Step::Minutes(d, t)))?;
+    gaps::review(&mut m, segments);
     db.save_minutes(id, &m)
 }
 

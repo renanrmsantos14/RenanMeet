@@ -1,0 +1,13 @@
+{
+  "resumo": "Reunião fictícia para fechar a proposta de traslado de um congresso: três vans saindo do aeroporto, valor por trecho a confirmar e entrega da proposta ainda sem data certa.",
+  "decisoes": ["Usar três vans para o traslado do aeroporto", "Orçamento total do evento aprovado em R$ 12.000"],
+  "pendencias": ["Confirmar o valor por trecho com o financeiro"],
+  "tarefas": [
+    {"texto": "Mandar o mapa de embarque para o cliente", "responsavel": null, "prazo": null},
+    {"texto": "Reservar o motorista bilíngue", "responsavel": "Carla", "prazo": null}
+  ],
+  "lacunas": [
+    {"texto": "O detalhe do estacionamento ficou para depois, sem dono nem data", "em": "02:30"},
+    {"texto": "Valor de R$ 500 por van", "em": "00:25"}
+  ]
+}
