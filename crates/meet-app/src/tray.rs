@@ -16,8 +16,8 @@ pub enum Cmd {
 pub const HOTKEY_TEXT: &str = "Ctrl+Alt+R";
 
 /// Ícone 32×32 RGBA do logo: azul parado, vermelho gravando (gerados de `assets/logo*.svg`).
-fn icon_rgba(rec: bool) -> Vec<u8> {
-    if rec { include_bytes!("../assets/bandeja-gravando-32.rgba").to_vec() } else { include_bytes!("../assets/bandeja-32.rgba").to_vec() }
+fn icon_rgba(rec: bool) -> &'static [u8] {
+    if rec { include_bytes!("../assets/bandeja-gravando-32.rgba") } else { include_bytes!("../assets/bandeja-32.rgba") }
 }
 
 pub struct Tray {
@@ -121,7 +121,7 @@ mod imp {
     }
 
     fn icon(rec: bool) -> Option<Icon> {
-        Icon::from_rgba(icon_rgba(rec), 32, 32).ok()
+        Icon::from_rgba(icon_rgba(rec).to_vec(), 32, 32).ok()
     }
 
     impl Inner {

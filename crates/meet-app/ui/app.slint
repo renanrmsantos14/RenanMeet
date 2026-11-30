@@ -97,6 +97,10 @@ global Icons {
     out property <image> processando: @image-url("../../../assets/icones/processando.svg");
     out property <image> erro: @image-url("../../../assets/icones/erro.svg");
     out property <image> chave: @image-url("../../../assets/icones/chave.svg");
+    out property <image> logo: @image-url("../../../assets/logo.svg");
+    out property <image> logo-gravando: @image-url("../../../assets/logo-gravando.svg");
+    // imagem vazia: botão sem ícone
+    out property <image> nenhum;
 }
 
 // ---------- peças ----------
@@ -265,6 +269,11 @@ component EmptyState inherits VerticalLayout {
     in property <string> body;
     in property <bool> busy;
     in property <bool> error;
+    // botão único abaixo do texto; vazio = sem botão (dois botões vão por @children)
+    in property <string> action;
+    in property <image> action-icon: Icons.reprocessar;
+    in property <string> action-kind: "secondary";
+    callback act;
     alignment: center;
     spacing: 8px;
     padding: 24px;
@@ -284,6 +293,10 @@ component EmptyState inherits VerticalLayout {
     }
     Text { text: root.title; color: Theme.text; font-size: 15px; font-weight: 700; horizontal-alignment: center; wrap: word-wrap; }
     if root.body != "": Text { text: root.body; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+    if root.action != "": HorizontalLayout {
+        alignment: center;
+        Button { label: root.action; icon: root.action-icon; kind: root.action-kind; clicked => { root.act(); } }
+    }
     @children
 }
 
@@ -324,7 +337,7 @@ export component App inherits Window {
     min-height: 520px;
     preferred-width: 1180px;
     preferred-height: 760px;
-    icon: @image-url("../../../assets/logo.svg");
+    icon: Icons.logo;
     background: Theme.bg;
     default-font-family: "Inter";
     default-font-size: 14px;
@@ -450,7 +463,7 @@ export component App inherits Window {
                     spacing: 10px;
                     Image {
                         width: 26px; height: 26px; y: 2px;
-                        source: root.recording ? @image-url("../../../assets/logo-gravando.svg") : @image-url("../../../assets/logo.svg");
+                        source: root.recording ? Icons.logo-gravando : Icons.logo;
                     }
                     Text { text: "RenanMeet"; font-size: 17px; font-weight: 800; color: Theme.text; vertical-alignment: center; }
                     Rectangle { horizontal-stretch: 1; }
@@ -543,20 +556,16 @@ export component App inherits Window {
                         error: true;
                         title: "Erro ao carregar";
                         body: root.list-error;
-                        HorizontalLayout {
-                            alignment: center;
-                            Button { label: "Tentar de novo"; icon: Icons.reprocessar; clicked => { root.search(root.query); } }
-                        }
+                        action: "Tentar de novo";
+                        act => { root.search(root.query); }
                     }
                     if root.list-error == "" && root.meetings.length == 0: EmptyState {
                         icon: root.query == "" ? Icons.vazio : Icons.busca-vazia;
                         title: root.query == "" ? "Nenhuma reunião ainda" : "Nada encontrado";
                         body: root.query == "" ? "Grave ou importe um áudio para começar." : "Tente outra palavra da conversa ou do título.";
-                        HorizontalLayout {
-                            alignment: center;
-                            if root.query == "": Button { label: "Importar áudio"; icon: Icons.importar; clicked => { root.import-file(); } }
-                            if root.query != "": Button { label: "Limpar busca"; clicked => { root.query = ""; root.search(""); } }
-                        }
+                        action: root.query == "" ? "Importar áudio" : "Limpar busca";
+                        action-icon: root.query == "" ? Icons.importar : Icons.nenhum;
+                        act => { if root.query == "" { root.import-file(); } else { root.query = ""; root.search(""); } }
                     }
                 }
                 Tabs {
@@ -585,7 +594,7 @@ export component App inherits Window {
                     padding: 32px;
                     HorizontalLayout {
                         alignment: center;
-                        Image { width: 72px; height: 72px; source: @image-url("../../../assets/logo.svg"); }
+                        Image { width: 72px; height: 72px; source: Icons.logo; }
                     }
                     Text { text: "Bem-vindo ao RenanMeet"; color: Theme.text; font-size: 22px; font-weight: 800; horizontal-alignment: center; }
                     VerticalLayout {
@@ -605,10 +614,9 @@ export component App inherits Window {
                     error: true;
                     title: "Não deu para ler o banco";
                     body: "Suas reuniões continuam no disco. Tente de novo; se persistir, feche e abra o app.";
-                    HorizontalLayout {
-                        alignment: center;
-                        Button { label: "Tentar de novo"; icon: Icons.reprocessar; kind: "primary"; clicked => { root.search(root.query); } }
-                    }
+                    action: "Tentar de novo";
+                    action-kind: "primary";
+                    act => { root.search(root.query); }
                 }
                 if !root.welcome && root.list-error == "": EmptyState {
                     icon: Icons.reunioes;
@@ -687,10 +695,9 @@ export component App inherits Window {
                         error: root.d-failed;
                         title: root.d-busy ? "Gerando a ata…" : root.d-failed ? "A ata não foi gerada" : "Sem ata";
                         body: root.d-busy ? "Ela aparece aqui quando o processamento terminar." : root.d-failed ? "Veja o motivo acima e reprocesse a reunião." : root.d-status == "" ? "O processamento terminou sem conteúdo para a ata." : "Esta reunião ainda não foi processada.";
-                        if root.d-failed && root.has-audio: HorizontalLayout {
-                            alignment: center;
-                            Button { label: "Tentar de novo"; icon: Icons.reprocessar; kind: "primary"; clicked => { root.reprocess(); } }
-                        }
+                        action: root.d-failed && root.has-audio ? "Tentar de novo" : "";
+                        action-kind: "primary";
+                        act => { root.reprocess(); }
                     }
                     if root.tab == "ata" && root.has-ata: ScrollView {
                         VerticalLayout {
@@ -810,10 +817,9 @@ export component App inherits Window {
                         error: root.d-failed;
                         title: root.d-busy ? "Transcrevendo…" : root.d-failed ? "A transcrição falhou" : "Sem transcrição";
                         body: root.d-busy ? "O texto aparece aqui quando o processamento terminar." : root.d-failed ? "Veja o motivo acima e reprocesse a reunião." : root.d-status == "" ? "Nenhuma fala foi reconhecida neste áudio." : "Esta reunião ainda não foi processada.";
-                        if root.d-failed && root.has-audio: HorizontalLayout {
-                            alignment: center;
-                            Button { label: "Tentar de novo"; icon: Icons.reprocessar; kind: "primary"; clicked => { root.reprocess(); } }
-                        }
+                        action: root.d-failed && root.has-audio ? "Tentar de novo" : "";
+                        action-kind: "primary";
+                        act => { root.reprocess(); }
                     }
                     if root.tab == "transcricao" && root.lines.length > 0: ListView {
                         for l in root.lines: Rectangle {
@@ -853,14 +859,9 @@ export component App inherits Window {
                         error: root.d-failed;
                         title: root.d-busy ? "Identificando quem falou…" : "Nenhum falante identificado";
                         body: root.d-busy ? "Os falantes aparecem quando o processamento terminar." : "Reprocesse a reunião para separar as vozes.";
-                        if !root.d-busy && !root.d-failed && root.has-audio: HorizontalLayout {
-                            alignment: center;
-                            Button { label: "Reprocessar"; icon: Icons.reprocessar; clicked => { root.reprocess(); } }
-                        }
-                        if root.d-failed && root.has-audio: HorizontalLayout {
-                            alignment: center;
-                            Button { label: "Tentar de novo"; icon: Icons.reprocessar; kind: "primary"; clicked => { root.reprocess(); } }
-                        }
+                        action: root.d-busy || !root.has-audio ? "" : root.d-failed ? "Tentar de novo" : "Reprocessar";
+                        action-kind: root.d-failed ? "primary" : "secondary";
+                        act => { root.reprocess(); }
                     }
                     if root.tab == "falantes" && root.speakers.length > 0: ScrollView {
                         VerticalLayout {

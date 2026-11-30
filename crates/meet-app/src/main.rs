@@ -500,9 +500,9 @@ impl Ctx {
         let Some((id, _)) = self.audio_loading.take() else { return };
         self.ui().set_audio_loading(false);
         let pending = self.audio_pending.take();
-        let saved = match &self.cur {
-            Some(c) if c.meeting.id == id && self.ui().get_has_audio() => c.meeting.duration_secs,
-            _ => return conv.cancel(),
+        let Some(saved) = self.cur.as_ref().filter(|c| c.meeting.id == id && self.ui().get_has_audio()).map(|c| c.meeting.duration_secs) else {
+            conv.cancel();
+            return;
         };
         if let Err(e) = res {
             conv.cancel();
