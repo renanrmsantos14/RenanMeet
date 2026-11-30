@@ -2,12 +2,12 @@
 
 - Nível: 2 (schema novo no SQLite local: coluna `minutes.gaps`; muda o JSON pedido à IA)
 - Etapa: 7 de 7 Merge (concluída)
-- Próximo passo: testar a ata com a Groq real numa reunião de teste (não feito antes do merge) · com você
+- Próximo passo: usar numa reunião real e conferir os avisos · com você
 - Branch e PR: `t3/ata-ficou-no-ar-lacunas` (base `origin/main`) · https://github.com/renanrmsantos14/RenanMeet/pull/9 (merge autorizado pelo Renan em 30/11/2026)
 - Protótipo: sem protótipo (seção nova no padrão das existentes da aba Ata)
 - Go: 30/11/2026 01:01 pelo supervisor (thread de orquestração), em nome do Renan, que deixou a escolha da ideia e a execução autônoma com ele; PR só em rascunho
-- PROD: não se aplica (app desktop; sem release, merge nem publicação)
-- Atualizado: 30/11/2026 (merge)
+- PROD: 30/11/2026 08:00 · v0.0.3 (release no GitHub, assinado; a v0.0.2 saiu antes com o executável do Linux quebrado no Mint 22)
+- Atualizado: 30/11/2026 08:06
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -33,7 +33,8 @@
 | 4 | Export Markdown com "Ficou no ar" | 2 | exportar → seção com `[mm:ss]` | `cargo test -p meet-core export` | local | passou: teste do export + `meetcli export demo-lacunas` |
 
 ## Pendências e fora de escopo
-- Sem prova: Groq real (prompt novo com `lacunas` só foi testado na IA simulada), áudio real, Windows (sem MSVC aqui).
+- Groq real: passou em 30/11/2026 com a reunião fictícia `seed_lacunas` (4 avisos certos, R$ 500 inventado fora); print `prints/prod-v003-ata-groq-real.png`, do executável da v0.0.3 baixado do release.
+- Sem prova: áudio real (transcrição Whisper da Groq com voz), Windows rodando (só compila e passa nos testes no CI).
 - Fora: legenda ao vivo (PR #8, outra branch); recalcular atas antigas sem reprocessar; Groq real (IA simulada).
 
 ## Retro
