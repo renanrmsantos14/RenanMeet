@@ -177,6 +177,14 @@ pub struct OpusInfo {
 
 /// Decodifica Ogg Opus em blocos; `sink` recebe PCM f32 intercalado a 48 kHz.
 pub fn decode_file(path: &Path, mut sink: impl FnMut(&[f32], usize)) -> Result<OpusInfo> {
+    try_decode_file(path, |b, c| {
+        sink(b, c);
+        Ok(())
+    })
+}
+
+/// Como `decode_file`, mas o `sink` pode interromper a leitura devolvendo erro.
+pub fn try_decode_file(path: &Path, mut sink: impl FnMut(&[f32], usize) -> Result<()>) -> Result<OpusInfo> {
     let f = File::open(path).with_context(|| format!("abrindo {}", path.display()))?;
     let mut rd = PacketReader::new(BufReader::new(f));
     let head = rd
@@ -237,7 +245,7 @@ pub fn decode_file(path: &Path, mut sink: impl FnMut(&[f32], usize)) -> Result<O
                 start = s;
             }
             if start < n {
-                sink(&pcm[start * channels..n * channels], channels);
+                sink(&pcm[start * channels..n * channels], channels)?;
                 total += (n - start) as u64;
             }
         }

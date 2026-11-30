@@ -186,20 +186,37 @@ pub fn run() -> Result<()> {
     let t = Instant::now();
     ui.invoke_toggle_play();
     let blocked = ms(t);
-    let mut ready = None;
-    let until = Instant::now() + Duration::from_secs(60);
-    while Instant::now() < until {
-        ctx.borrow_mut().poll();
-        sc.frame();
-        if ctx.borrow_mut().player.duration > 0.0 {
-            ready = Some(ms(t));
-            break;
+    // espera (no máx. 60 s) a condição, rodando o mesmo `poll` do app
+    let wait = |sc: &mut Screen, t: Instant, cond: &dyn Fn(&Ctx) -> bool| {
+        while t.elapsed() < Duration::from_secs(60) {
+            ctx.borrow_mut().poll();
+            sc.frame();
+            if cond(&ctx.borrow()) {
+                return ms(t);
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    println!("dar play na reunião de 1 h: interface parada {blocked:.1} ms · áudio pronto em {:.1} ms", ready.unwrap_or(f64::NAN));
+        f64::NAN
+    };
+    let ready = wait(&mut sc, t, &|c| c.player.duration() > 0.0);
+    let sound = wait(&mut sc, t, &|c| c.player.playing() && !c.player.waiting());
+    println!("dar play na reunião de 1 h: interface parada {blocked:.1} ms · áudio pronto em {ready:.1} ms · paplay iniciado em {sound:.1} ms");
+    // arrastar para perto do fim, ainda não convertido
+    let t2 = Instant::now();
+    ui.invoke_seek(3000.0);
+    let far = wait(&mut sc, t2, &|c| c.player.playing() && !c.player.waiting());
+    println!("arrastar para 50:00 durante a conversão: tocando em {far:.1} ms (posição {:.0} s)", ctx.borrow().player.position());
+    ctx.borrow_mut().drop_audio();
+    // cancelar: trocar de reunião no meio de uma conversão não deixa arquivo nem thread
+    ui.invoke_toggle_play();
+    wait(&mut sc, Instant::now(), &|c| c.player.duration() > 0.0);
+    ui.invoke_select("leve-000".into());
+    std::thread::sleep(Duration::from_millis(500));
+    let left = std::fs::read_dir(data_dir().join("tmp")).map(|d| d.count()).unwrap_or(0);
+    let threads = std::fs::read_dir("/proc/self/task").map(|d| d.count()).unwrap_or(0);
+    println!("trocar de reunião no meio da conversão: {left} arquivo(s) em tmp, {threads} thread(s)");
     let mut c = ctx.borrow_mut();
-    c.player.unload();
+    c.drop_audio();
     println!("RAM final: {:.1} MB", rss_mb());
     Ok(())
 }
