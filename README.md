@@ -19,7 +19,8 @@ A chave da Groq fica no cofre do sistema (Ajustes → Chave da Groq). Nunca vai 
 ## Instalar e atualizar
 
 Baixe o executável da última versão em [Releases](https://github.com/renanrmsantos14/RenanMeet/releases)
-(`renanmeet-linux-x86_64` ou `renanmeet-windows-x86_64.exe`). O app consulta o GitHub 60 s depois de abrir e a cada 6 h;
+(`renanmeet-linux-x86_64` ou `renanmeet-windows-x86_64.exe`). No Linux: Ubuntu 24.04, Mint 22 ou mais novo (glibc 2.39+),
+com `parec`/`paplay` (PipeWire ou PulseAudio) e `zenity`; depois `chmod +x renanmeet-linux-x86_64`. O app consulta o GitHub 60 s depois de abrir e a cada 6 h;
 em Ajustes → Atualização há "Verificar agora" e "Atualizar e reiniciar". Só troca o executável se a assinatura minisign
 do `SHA256SUMS` bater com a chave embutida e o sha256 do arquivo conferir.
 

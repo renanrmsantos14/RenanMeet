@@ -45,7 +45,8 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - os: ubuntu-latest
+          # 24.04 (glibc 2.39): o ubuntu-latest gera executável que pede glibc 2.43 e não abre no Mint 22 / Ubuntu 24.04
+          - os: ubuntu-24.04
             bin: renanmeet
             asset: renanmeet-linux-x86_64
           - os: windows-latest
@@ -66,6 +67,12 @@ jobs:
         run: cargo test -p meet-core --release
       - name: Build
         run: cargo build --release -p meet-app
+      - name: Conferir a glibc exigida (até 2.39)
+        if: runner.os == 'Linux'
+        run: |
+          max=$(objdump -T target/release/renanmeet | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -1)
+          echo "glibc exigida: $max"
+          [ "$(printf '%s\nGLIBC_2.39\n' "$max" | sort -V | tail -1)" = GLIBC_2.39 ] || { echo "executável exige $max; o Linux Mint 22 tem 2.39"; exit 1; }
       - name: Preparar o arquivo
         shell: bash
         run: cp "target/release/${{ matrix.bin }}" "${{ matrix.asset }}"
