@@ -108,6 +108,8 @@ enum Msg {
     Enrolled(Result<(), String>),
     UpdateChecked { manual: bool, res: Result<Option<update::Release>, String> },
     UpdateReady(Result<std::path::PathBuf, String>),
+    /// áudio da reunião convertido para o player (fora da thread da interface)
+    AudioReady { id: String, raw: std::path::PathBuf, res: Result<f64, String> },
 }
 
 struct Active {
@@ -129,9 +131,13 @@ struct Ctx {
     enroll: Option<Enroll>,
     player: player::Player,
     player_id: Option<String>,
+    /// reunião cujo áudio está sendo preparado e o que fazer quando ficar pronto: (posição, tocar?)
+    audio_loading: Option<String>,
+    audio_pending: Option<(f64, bool)>,
     children: HashMap<String, Child>,
     cur: Option<Current>,
     lines: Rc<VecModel<Line>>,
+    meetings: Rc<VecModel<MeetingRow>>,
     active_line: Option<usize>,
     toast_until: Option<Instant>,
     tx: Sender<Msg>,
@@ -187,17 +193,36 @@ impl Ctx {
 
     fn refresh_list(&mut self) {
         let q = self.ui().get_query().to_string();
-        let rows: Vec<MeetingRow> = if q.trim().is_empty() {
-            self.db.meetings().unwrap_or_default().iter().map(|m| self.row(m, None)).collect()
+        let rows: Result<Vec<MeetingRow>> = if q.trim().is_empty() {
+            self.db.meetings().map(|ms| ms.iter().map(|m| self.row(m, None)).collect())
         } else {
-            self.db
-                .search(q.trim(), 50)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|h| self.db.meeting(&h.meeting_id).ok().map(|m| self.row(&m, Some(&h.snippet.replace('\n', " ")))))
-                .collect()
+            self.db.search(q.trim(), 50).map(|hits| {
+                hits.into_iter()
+                    .filter_map(|h| self.db.meeting(&h.meeting_id).ok().map(|m| self.row(&m, Some(&h.snippet.replace('\n', " ")))))
+                    .collect()
+            })
         };
-        self.ui().set_meetings(ModelRc::new(VecModel::from(rows)));
+        let rows = match rows {
+            Ok(r) => {
+                self.ui().set_list_error("".into());
+                r
+            }
+            Err(e) => {
+                self.ui().set_list_error(format!("Não consegui ler as reuniões: {e:#}").into());
+                Vec::new()
+            }
+        };
+        // atualiza no lugar: durante o processamento isto roda a cada segundo e só o status muda
+        let model = &self.meetings;
+        if model.row_count() == rows.len() {
+            for (i, r) in rows.into_iter().enumerate() {
+                if model.row_data(i).as_ref() != Some(&r) {
+                    model.set_row_data(i, r);
+                }
+            }
+        } else {
+            model.set_vec(rows);
+        }
     }
 
     fn select(&mut self, id: &str) {
@@ -221,6 +246,9 @@ impl Ctx {
             self.player.unload();
             self.player_id = None;
         }
+        if self.audio_loading.as_deref() != Some(id) {
+            self.audio_pending = None;
+        }
         ui.set_d_title((&m.title).into());
         ui.set_d_meta(format!("{} · {}{}", br_datetime(&m.started_at), duration_text(m.duration_secs), if m.mode == "presencial" { " · presencial" } else { "" }).into());
         let (status, busy, failed) = match m.stage {
@@ -235,6 +263,7 @@ impl Ctx {
         ui.set_d_failed(failed);
         let has_audio = m.audio_path.as_deref().map(|p| std::path::Path::new(p).exists()).unwrap_or(false) && !busy;
         ui.set_has_audio(has_audio);
+        ui.set_audio_loading(self.audio_loading.as_deref() == Some(id));
         if !has_audio && self.player_id.as_deref() == Some(id) {
             // o player some da tela (reprocessando): não deixa o áudio tocando sem controles
             self.player.unload();
@@ -275,7 +304,13 @@ impl Ctx {
                 })
                 .collect::<Vec<_>>(),
         )));
-        match &minutes {
+        self.show_minutes(minutes.as_ref());
+        self.cur = Some(Current { meeting: m, segments, speakers, minutes });
+    }
+
+    fn show_minutes(&self, minutes: Option<&Minutes>) {
+        let ui = self.ui();
+        match minutes {
             Some(mi) => {
                 ui.set_d_summary((&mi.summary).into());
                 ui.set_d_decisions(strings(&mi.decisions));
@@ -298,7 +333,6 @@ impl Ctx {
                 ui.set_d_tasks(ModelRc::new(VecModel::from(Vec::<TaskRow>::new())));
             }
         }
-        self.cur = Some(Current { meeting: m, segments, speakers, minutes });
     }
 
     fn start_process(&mut self, id: &str) {
@@ -383,17 +417,77 @@ impl Ctx {
         self.refresh_list();
     }
 
-    fn toggle_play(&mut self) {
+    fn audio_ready(&self) -> bool {
+        self.player_id.is_some() && self.player_id.as_ref() == self.cur.as_ref().map(|c| &c.meeting.id)
+    }
+
+    /// Converte o áudio em outra thread (numa reunião de 1 h leva ~12 s); `then` diz onde parar ou tocar depois.
+    fn prepare_audio(&mut self, then: (f64, bool)) {
         let Some(cur) = &self.cur else { return };
-        let id = cur.meeting.id.clone();
         let Some(audio) = cur.meeting.audio_path.clone() else { return };
-        if self.player_id.as_deref() != Some(&id) {
-            let raw = data_dir().join("tmp");
-            let _ = std::fs::create_dir_all(&raw);
-            if let Err(e) = self.player.load(std::path::Path::new(&audio), raw.join(format!("play-{}.raw", std::process::id()))) {
-                return self.toast(&format!("Não consegui abrir o áudio: {e:#}"));
+        // sem player na tela (reprocessando, áudio ausente): não converte um áudio que seria descartado
+        if !self.ui().get_has_audio() {
+            return;
+        }
+        let id = cur.meeting.id.clone();
+        self.audio_pending = Some(then);
+        if self.audio_loading.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        self.player.unload();
+        self.player_id = None;
+        self.audio_loading = Some(id.clone());
+        self.ui().set_audio_loading(true);
+        let tmp = data_dir().join("tmp");
+        // um arquivo por preparo: um preparo antigo da mesma reunião não sobrescreve nem apaga o novo
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let raw = tmp.join(format!("play-{}-{seq}.raw", std::process::id()));
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = std::fs::create_dir_all(tmp);
+            let res = player::Player::prepare(std::path::Path::new(&audio), &raw).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Msg::AudioReady { id, raw, res });
+        });
+    }
+
+    fn audio_prepared(&mut self, id: String, raw: std::path::PathBuf, res: Result<f64, String>) {
+        if self.audio_loading.as_deref() == Some(id.as_str()) {
+            self.audio_loading = None;
+            self.ui().set_audio_loading(false);
+        }
+        let current = self.cur.as_ref().map(|c| c.meeting.id == id).unwrap_or(false) && self.ui().get_has_audio();
+        match res {
+            // já tocando esta reunião (chegou um preparo repetido): não interrompe o que está tocando
+            Ok(dur) if current && self.player_id.as_deref() != Some(id.as_str()) => {
+                self.player.attach(raw, dur);
+                self.player_id = Some(id);
+                let r = match self.audio_pending.take() {
+                    Some((pos, true)) => self.player.play_from(pos),
+                    Some((pos, false)) => self.player.seek(pos),
+                    None => Ok(()),
+                };
+                if let Err(e) = r {
+                    self.toast(&format!("{e:#}"));
+                }
             }
-            self.player_id = Some(id);
+            Ok(_) => {
+                let _ = std::fs::remove_file(&raw);
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&raw);
+                if current {
+                    self.audio_pending = None;
+                    self.toast(&format!("Não consegui abrir o áudio: {e}"));
+                }
+            }
+        }
+    }
+
+    fn toggle_play(&mut self) {
+        if !self.audio_ready() {
+            let pos = self.ui().get_pos() as f64;
+            return self.prepare_audio((pos, true));
         }
         if self.player.playing() {
             self.player.pause();
@@ -406,9 +500,9 @@ impl Ctx {
     }
 
     fn seek(&mut self, secs: f64) {
-        if self.player_id.is_none() {
-            self.toggle_play();
-            self.player.pause();
+        if !self.audio_ready() {
+            let play = self.audio_pending.map(|(_, p)| p).unwrap_or(false);
+            return self.prepare_audio((secs, play));
         }
         if let Err(e) = self.player.seek(secs) {
             self.toast(&format!("{e:#}"));
@@ -416,6 +510,9 @@ impl Ctx {
     }
 
     fn seek_line(&mut self, secs: f64) {
+        if !self.audio_ready() {
+            return self.prepare_audio((secs, true));
+        }
         self.seek(secs);
         if !self.player.playing() {
             self.toggle_play();
@@ -602,6 +699,7 @@ impl Ctx {
                         Err(e) => self.toast(&format!("Atualização falhou: {e:#}")),
                     }
                 }
+                Msg::AudioReady { id, raw, res } => self.audio_prepared(id, raw, res),
                 Msg::Enrolled(r) => {
                     ui.set_enroll_state(match r {
                         Ok(()) => "Voz salva como “Minha voz”. Renomeie abaixo.".into(),
@@ -646,7 +744,7 @@ impl Ctx {
             }
         }
         // player
-        if self.player_id.is_some() && self.cur.as_ref().map(|c| Some(&c.meeting.id) == self.player_id.as_ref()).unwrap_or(false) {
+        if self.audio_ready() {
             let playing = self.player.playing();
             let pos = self.player.position();
             ui.set_playing(playing);
@@ -711,9 +809,12 @@ fn build_ctx(ui: &App, tray: Option<tray::Tray>) -> Result<Rc<RefCell<Ctx>>> {
         enroll: None,
         player: player::Player::new(),
         player_id: None,
+        audio_loading: None,
+        audio_pending: None,
         children: HashMap::new(),
         cur: None,
         lines: Rc::new(VecModel::default()),
+        meetings: Rc::new(VecModel::default()),
         active_line: None,
         toast_until: None,
         tx,
@@ -730,6 +831,7 @@ fn build_ctx(ui: &App, tray: Option<tray::Tray>) -> Result<Rc<RefCell<Ctx>>> {
     ui.set_update_text(format!("Versão instalada: {VERSION}.").into());
     ui.set_version(if STAMP.is_empty() { format!("v{VERSION}") } else { format!("v{VERSION} · {STAMP}") }.into());
     ui.set_lgpd_text(LGPD.into());
+    ui.set_meetings(ModelRc::from(ctx.borrow().meetings.clone()));
     {
         let mut c = ctx.borrow_mut();
         // reunião que ficou "gravando"/"processando" por queda do app: volta para a fila
@@ -812,9 +914,14 @@ fn wire(ui: &App, ctx: &Rc<RefCell<Ctx>>) {
             }
             let m = mi.clone();
             if let Err(e) = c.db.save_minutes(&id, &m) {
+                // não salvou: desfaz a marcação na memória para não divergir do banco
+                if let Some(t) = c.cur.as_mut().and_then(|x| x.minutes.as_mut()).and_then(|mi| mi.tasks.get_mut(i as usize)) {
+                    t.done = !t.done;
+                }
                 return c.toast(&format!("{e:#}"));
             }
-            c.load_current(&id);
+            // só a ata muda: não recarrega transcrição, falantes nem player
+            c.show_minutes(Some(&m));
         }
     });
     on!(on_ask_delete, |c| c.ui().set_confirm_delete(true));
@@ -928,6 +1035,12 @@ fn run_ui() -> Result<()> {
         return Ok(());
     }
     update::cleanup_old();
+    // áudio cru do player que sobrou de uma sessão anterior (o app fechou com ele preparado)
+    if let Ok(rd) = std::fs::read_dir(data_dir().join("tmp")) {
+        for f in rd.flatten().filter(|f| f.file_name().to_string_lossy().starts_with("play-")) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
     let ui = App::new()?;
     let ctx = build_ctx(&ui, tray::Tray::new())?;
 

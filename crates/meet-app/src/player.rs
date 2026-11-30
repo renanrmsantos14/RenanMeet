@@ -25,19 +25,24 @@ impl Player {
         Self { raw: None, child: None, started: Instant::now(), offset: 0.0, duration: 0.0 }
     }
 
-    /// Prepara o arquivo cru da reunião (na primeira vez que se toca).
-    pub fn load(&mut self, audio: &Path, raw_path: PathBuf) -> Result<()> {
-        self.unload();
+    /// Converte o áudio da reunião em PCM cru no disco e devolve a duração. Leva segundos numa reunião
+    /// longa: roda fora da thread da interface (ver `attach`).
+    pub fn prepare(audio: &Path, raw_path: &Path) -> Result<f64> {
         let pcm = load_16k(audio, Channel::Mix)?;
-        let mut w = BufWriter::new(File::create(&raw_path).context("criar áudio temporário")?);
+        let mut w = BufWriter::new(File::create(raw_path).context("criar áudio temporário")?);
         for s in &pcm {
             w.write_all(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())?;
         }
         w.flush()?;
-        self.duration = pcm.len() as f64 / PROC_RATE as f64;
+        Ok(pcm.len() as f64 / PROC_RATE as f64)
+    }
+
+    /// Passa a tocar o arquivo cru já preparado por `prepare`.
+    pub fn attach(&mut self, raw_path: PathBuf, duration: f64) {
+        self.unload();
+        self.duration = duration;
         self.raw = Some(raw_path);
         self.offset = 0.0;
-        Ok(())
     }
 
     pub fn unload(&mut self) {

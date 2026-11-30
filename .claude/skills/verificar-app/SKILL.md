@@ -10,11 +10,15 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
 2. Xvfb: `Xvfb :97 -screen 0 1180x760x24 &`; abrir com
    `DISPLAY=:97 RENANMEET_DATA_DIR=/tmp/rm-demo RENANMEET_MODELS_DIR=$PWD/.cache/models RENANMEET_GROQ_KEY=chave-falsa target/release/renanmeet &`
 3. Prints com `import -window root x.png`; cliques com `xdotool mousemove X Y click 1` (1180×760):
-   reunião (150,200), abas Ata/Transcrição/Falantes (365/446/543, 97), chips Vozes/Ajustes/Reuniões (140/216/60, 669), Gravar (84,80).
+   1ª reunião da lista (150,215), abas Ata/Transcrição/Falantes (353/430/550, 105), navegação Reuniões/Vozes/Ajustes (66/158/243, 728),
+   Gravar (152,82), play (357,706), Apagar (1120,39). Em janela estreita (`xdotool windowsize <id> 820 760`, sem gerenciador de janelas
+   o app não muda de tamanho sozinho) as ações da reunião descem para uma segunda linha.
    Conferir: lista com busca, ata (resumo, decisões, tarefas clicáveis), transcrição com a frase ativa realçada ao tocar,
    clicar numa frase da transcrição toca dali (`pgrep paplay`, posição e frase realçada); renomear falante mantém a aba;
    falantes (nomear → "Salvar e lembrar"/"Só aqui"), vozes salvas (renomear, juntar, apagar), ajustes (chave, tema, autostart, limiar, LGPD),
    versão `vX.Y.Z · dd/mm/aaaa HH:mm` no canto em todas as telas, tema claro e escuro (campos legíveis nos dois).
+   Estados: lista vazia ("Nenhuma reunião ainda"), busca sem resultado ("Nada encontrado"), erro de leitura do banco, ata/transcrição
+   "Gerando…"/"Transcrevendo…" durante o processamento e "falhou" com "Tentar de novo"; player mostra "Preparando o áudio…" sem travar a janela.
 4. Gravar: botão Gravar → "Começar a gravar" → indicador "Gravando · mm:ss" com níveis → Parar. A reunião aparece, vai para "processando"
    e termina em "pronta" (com Groq de verdade) ou "falhou" com a mensagem clara (chave falsa → 401). Nunca fica presa.
 5. Overlays: clicar fora do diálogo fecha; Esc fecha os dois diálogos (gravação e apagar); apagar pede confirmação e a reunião continua se cancelar.
@@ -31,7 +35,15 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
    Durante gravação, cadastro de voz ou processamento o app recusa atualizar.
 10. Windows: sem toolchain MSVC aqui, o app não é compilado nem testado — diga isso no PR.
 
+## Desempenho (medição sem tela)
+`cargo build --release -p meet-app --features bench`, depois `RENANMEET_DATA_DIR=<pasta> cargo run --release -p meet-core --example seed_bench`
+(150 reuniões + uma de 1 h com 1.200 falas e áudio) e `RENANMEET_DATA_DIR=<pasta> RENANMEET_GROQ_KEY=x target/release/renanmeet bench [escala]`.
+Referência (escala 1, este desktop): 1º quadro ~27 ms, aba Transcrição ~3 ms, rolar ~1,5 ms, marcar tarefa <1 ms, play com interface parada ~0,1 ms.
+Algo na casa de 100 ms ou mais numa dessas linhas é regressão: lista sem `ListView`, recarga inteira do detalhe ou trabalho pesado na thread da UI.
+Não use `animation-tick()` em indicador de andamento: redesenha a janela a cada quadro enquanto ele estiver visível.
+
 ## Armadilhas
+- Clicar em "Começar a gravar" no desktop grava o microfone de verdade: pare na hora e apague a reunião de teste.
 - `pkill renanmeet` antes de reabrir (o app fica na bandeja ao fechar a janela).
 - Sem `zenity` o botão Importar avisa em vez de abrir o seletor.
 - `RENANMEET_GROQ_KEY` tem precedência sobre o cofre: nunca grave a chave falsa em Ajustes.

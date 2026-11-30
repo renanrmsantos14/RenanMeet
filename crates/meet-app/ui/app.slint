@@ -1,17 +1,22 @@
-import { LineEdit, Switch, Slider, ScrollView, Palette } from "std-widgets.slint";
+import { LineEdit, Switch, Slider, ScrollView, ListView, Palette } from "std-widgets.slint";
 export { Palette }
 
 export global Theme {
     in-out property <bool> dark: true;
-    out property <color> bg: dark ? #14161a : #f4f5f7;
-    out property <color> panel: dark ? #1c1f25 : #ffffff;
-    out property <color> raised: dark ? #262a32 : #e9ebef;
-    out property <color> line: dark ? #2e333c : #d9dce2;
-    out property <color> text: dark ? #e8eaee : #1b1e24;
-    out property <color> muted: dark ? #8d95a3 : #646b78;
-    out property <color> accent: #4f8cff;
-    out property <color> danger: #e5484d;
-    out property <color> ok: #30a46c;
+    out property <color> bg: dark ? #0f1115 : #f5f6f8;
+    out property <color> panel: dark ? #171a20 : #ffffff;
+    out property <color> raised: dark ? #20242c : #eef0f3;
+    out property <color> hover: dark ? #272c35 : #e6e9ee;
+    out property <color> line: dark ? #262b33 : #e2e5ea;
+    out property <color> text: dark ? #e9ecf1 : #15181d;
+    out property <color> muted: dark ? #8b93a1 : #5d6572;
+    out property <color> subtle: dark ? #5f6774 : #8c939e;
+    out property <color> accent: #5b8cff;
+    out property <color> accent-soft: accent.with-alpha(dark ? 0.16 : 0.12);
+    out property <color> danger: #ef5159;
+    out property <color> ok: #36b37e;
+    out property <color> warn: #f5a524;
+    out property <length> radius: 10px;
 }
 
 export struct MeetingRow {
@@ -51,63 +56,146 @@ export struct TaskRow {
     done: bool,
 }
 
-component Chip inherits Rectangle {
+// ---------- peças ----------
+
+// ponto de "em andamento": estático de propósito (animation-tick redesenharia a janela a cada quadro)
+component Pulse inherits Rectangle {
+    in property <color> tint: Theme.accent;
+    in property <length> size: 8px;
+    width: size * 2;
+    height: size * 2;
+    border-radius: size;
+    background: tint.with-alpha(0.25);
+    Rectangle { width: root.size; height: root.size; border-radius: root.size / 2; background: root.tint; }
+}
+
+component Button inherits Rectangle {
     in property <string> label;
+    in property <string> kind: "secondary"; // primary | secondary | ghost | danger | danger-soft
+    in property <bool> enabled: true;
+    in property <bool> busy: false;
+    in property <length> pad: 14px;
+    callback clicked;
+    height: 34px;
+    border-radius: 8px;
+    min-width: t.preferred-width + 2 * pad + (busy ? 16px : 0);
+    opacity: enabled ? 1 : 0.45;
+    background: kind == "primary" ? (ta.pressed ? Theme.accent.darker(0.15) : ta.has-hover && enabled ? Theme.accent.brighter(0.08) : Theme.accent)
+        : kind == "danger" ? (ta.has-hover && enabled ? Theme.danger.brighter(0.08) : Theme.danger)
+        : kind == "danger-soft" ? (ta.has-hover && enabled ? Theme.danger.with-alpha(0.22) : Theme.danger.with-alpha(0.12))
+        : kind == "ghost" ? (ta.has-hover && enabled ? Theme.hover : transparent)
+        : (ta.pressed ? Theme.hover.darker(0.05) : ta.has-hover && enabled ? Theme.hover : Theme.raised);
+    animate background { duration: 90ms; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        if root.busy: Pulse { y: (parent.height - self.height) / 2; tint: (root.kind == "primary" || root.kind == "danger") ? white : Theme.accent; }
+        t := Text {
+            text: root.label;
+            color: (root.kind == "primary" || root.kind == "danger") ? white : root.kind == "danger-soft" ? Theme.danger : Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } mouse-cursor: root.enabled ? pointer : default; }
+}
+
+component Segment inherits Rectangle {
+    in property <string> label;
+    in property <string> count;
     in property <bool> selected;
     callback clicked;
     height: 30px;
-    border-radius: 15px;
-    background: selected ? Theme.accent : Theme.raised;
-    t := Text {
-        text: root.label;
-        color: root.selected ? white : Theme.text;
-        font-size: 13px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    border-radius: 7px;
+    background: selected ? Theme.panel : (ta.has-hover ? Theme.hover : transparent);
+    border-width: selected ? 1px : 0;
+    border-color: Theme.line;
+    min-width: row.preferred-width + 24px;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        Text { text: root.label; color: root.selected ? Theme.text : Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+        if root.count != "": Text { text: root.count; color: Theme.subtle; font-size: 12px; vertical-alignment: center; }
     }
-    width: t.preferred-width + 28px;
-    TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-component Action inherits Rectangle {
-    in property <string> label;
-    in property <bool> primary: false;
-    in property <bool> danger: false;
-    in property <bool> enabled: true;
-    callback clicked;
-    height: 32px;
-    border-radius: 8px;
-    opacity: enabled ? 1 : 0.45;
-    background: primary ? Theme.accent : (danger ? Theme.danger : Theme.raised);
-    t := Text {
-        text: root.label;
-        color: (root.primary || root.danger) ? white : Theme.text;
-        font-size: 13px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    width: t.preferred-width + 26px;
-    TouchArea { clicked => { if (root.enabled) { root.clicked(); } } mouse-cursor: pointer; }
+component Segments inherits Rectangle {
+    background: Theme.raised;
+    border-radius: 9px;
+    height: 36px;
+    @children
 }
 
-component Section inherits Text {
-    color: Theme.muted;
-    font-size: 12px;
+component Card inherits Rectangle {
+    background: Theme.panel;
+    border-radius: Theme.radius + 2px;
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+component Label inherits Text {
+    color: Theme.subtle;
+    font-size: 11px;
     font-weight: 700;
+    letter-spacing: 0.6px;
 }
+
+component Avatar inherits Rectangle {
+    in property <color> tint;
+    in property <length> size: 28px;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: tint.with-alpha(0.18);
+    Rectangle { width: root.size * 0.36; height: self.width; border-radius: self.width / 2; background: root.tint; }
+}
+
+// estado vazio, carregando ou erro dentro de um painel
+component EmptyState inherits VerticalLayout {
+    in property <string> title;
+    in property <string> body;
+    in property <bool> busy;
+    in property <bool> error;
+    alignment: center;
+    spacing: 8px;
+    padding: 24px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 44px;
+            height: 44px;
+            border-radius: 22px;
+            background: root.error ? Theme.danger.with-alpha(0.14) : Theme.raised;
+            if root.busy: Pulse { size: 12px; }
+            if !root.busy: Text { text: root.error ? "!" : "○"; color: root.error ? Theme.danger : Theme.subtle; font-size: 18px; font-weight: 800; }
+        }
+    }
+    Text { text: root.title; color: Theme.text; font-size: 15px; font-weight: 700; horizontal-alignment: center; wrap: word-wrap; }
+    if root.body != "": Text { text: root.body; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+    @children
+}
+
+component Overlay inherits Rectangle {
+    background: #00000099;
+}
+
+// ---------- janela ----------
 
 export component App inherits Window {
     title: "RenanMeet";
-    min-width: 820px;
-    min-height: 540px;
-    preferred-width: 1080px;
-    preferred-height: 700px;
+    min-width: 760px;
+    min-height: 520px;
+    preferred-width: 1180px;
+    preferred-height: 760px;
     background: Theme.bg;
     default-font-size: 14px;
 
     // estado geral
     in property <string> version;
     in property <[MeetingRow]> meetings;
+    in property <string> list-error;
     in-out property <string> query;
     in property <string> selected-id;
     in property <string> view: "reuniao"; // reuniao | vozes | config
@@ -135,6 +223,7 @@ export component App inherits Window {
     in property <[SpeakerRow]> speakers;
     in-out property <string> tab: "ata";
     in property <bool> has-audio;
+    in property <bool> audio-loading;
     in property <bool> playing;
     in-out property <float> pos;
     in property <float> dur;
@@ -195,46 +284,69 @@ export component App inherits Window {
     callback check-update;
     callback apply-update;
 
+    property <length> side-w: root.width < 980px ? 264px : 304px;
+    // a ata pode vir sem resumo e ainda ter decisões, tarefas ou pontos em aberto
+    property <bool> has-ata: root.d-summary != "" || root.d-decisions.length > 0 || root.d-tasks.length > 0 || root.d-open.length > 0;
+    property <bool> narrow: root.width - side-w < 700px;
+
     HorizontalLayout {
+        x: 0; y: 0; width: root.width; height: root.height;
         // ---------- barra lateral ----------
         Rectangle {
-            width: 320px;
+            width: root.side-w;
             background: Theme.panel;
             VerticalLayout {
-                padding: 16px;
+                padding: 14px;
+                padding-top: 16px;
                 spacing: 12px;
                 HorizontalLayout {
-                    spacing: 8px;
-                    Text { text: "RenanMeet"; font-size: 20px; font-weight: 800; color: Theme.text; vertical-alignment: center; }
+                    spacing: 10px;
+                    Rectangle {
+                        width: 26px; height: 26px; y: 2px;
+                        border-radius: 8px;
+                        background: Theme.accent;
+                        Rectangle { width: 8px; height: 8px; border-radius: 4px; background: white; }
+                    }
+                    Text { text: "RenanMeet"; font-size: 17px; font-weight: 800; color: Theme.text; vertical-alignment: center; }
                     Rectangle { horizontal-stretch: 1; }
-                    Action { label: "Importar"; clicked => { root.import-file(); } }
+                    Button { label: "Importar"; kind: "ghost"; pad: 10px; clicked => { root.import-file(); } }
                 }
-                if !root.recording: Action {
+                if !root.recording: Button {
                     label: "●  Gravar reunião";
-                    primary: true;
+                    kind: "primary";
                     height: 40px;
                     clicked => { root.open-record(); }
                 }
                 if root.recording: Rectangle {
-                    height: 78px;
-                    border-radius: 10px;
-                    background: Theme.danger.with-alpha(0.14);
+                    border-radius: Theme.radius;
+                    background: Theme.danger.with-alpha(0.10);
                     border-width: 1px;
-                    border-color: Theme.danger;
+                    border-color: Theme.danger.with-alpha(0.5);
                     VerticalLayout {
-                        padding: 10px;
-                        spacing: 6px;
+                        padding: 12px;
+                        spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
-                            Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.danger; y: 6px; }
-                            Text { text: "Gravando · " + root.rec-time; color: Theme.text; font-weight: 700; }
+                            Pulse { tint: Theme.danger; size: 10px; y: (parent.height - self.height) / 2; }
+                            VerticalLayout {
+                                Text { text: "Gravando"; color: Theme.muted; font-size: 11px; font-weight: 700; }
+                                Text { text: root.rec-time; color: Theme.text; font-size: 18px; font-weight: 800; }
+                            }
                             Rectangle { horizontal-stretch: 1; }
-                            Action { label: "Parar"; danger: true; height: 28px; clicked => { root.stop-record(); } }
+                            Button { label: "Parar"; kind: "danger"; y: (parent.height - self.height) / 2; clicked => { root.stop-record(); } }
                         }
                         HorizontalLayout {
-                            spacing: 6px;
-                            Rectangle { height: 6px; border-radius: 3px; background: Theme.raised; Rectangle { x: 0; width: parent.width * root.rec-level-mic; border-radius: 3px; background: Theme.ok; } }
-                            if root.rec-online: Rectangle { height: 6px; border-radius: 3px; background: Theme.raised; Rectangle { x: 0; width: parent.width * root.rec-level-sys; border-radius: 3px; background: Theme.accent; } }
+                            spacing: 8px;
+                            Text { text: "Mic"; color: Theme.muted; font-size: 11px; width: 24px; vertical-alignment: center; }
+                            Rectangle {
+                                height: 6px; y: 4px; border-radius: 3px; background: Theme.raised;
+                                Rectangle { x: 0; width: parent.width * root.rec-level-mic; border-radius: 3px; background: Theme.ok; }
+                            }
+                            if root.rec-online: Text { text: "Sistema"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                            if root.rec-online: Rectangle {
+                                height: 6px; y: 4px; border-radius: 3px; background: Theme.raised;
+                                Rectangle { x: 0; width: parent.width * root.rec-level-sys; border-radius: 3px; background: Theme.accent; }
+                            }
                         }
                     }
                 }
@@ -243,40 +355,57 @@ export component App inherits Window {
                     text <=> root.query;
                     edited(t) => { root.search(t); }
                 }
-                ScrollView {
+                HorizontalLayout {
+                    Label { text: root.query == "" ? "REUNIÕES" : "RESULTADOS"; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: root.meetings.length; color: Theme.subtle; font-size: 11px; }
+                }
+                Rectangle {
                     vertical-stretch: 1;
-                    VerticalLayout {
-                        alignment: start;
-                        spacing: 4px;
+                    // lista virtualizada: só as linhas visíveis existem
+                    if root.list-error == "" && root.meetings.length > 0: ListView {
                         for m in root.meetings: Rectangle {
-                            height: 62px;
-                            border-radius: 8px;
-                            background: m.id == root.selected-id && root.view == "reuniao" ? Theme.accent.with-alpha(0.18) : (ta.has-hover ? Theme.raised : transparent);
-                            VerticalLayout {
-                                padding-left: 10px; padding-right: 10px; padding-top: 8px; padding-bottom: 8px;
-                                spacing: 3px;
-                                Text { text: m.title; color: Theme.text; font-weight: 600; overflow: elide; }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    Text { text: m.meta; color: Theme.muted; font-size: 12px; overflow: elide; horizontal-stretch: 1; }
-                                    if m.status != "": Text { text: m.status; font-size: 12px; color: m.failed ? Theme.danger : Theme.accent; }
+                            height: 64px;
+                            Rectangle {
+                                y: 2px;
+                                height: parent.height - 4px;
+                                border-radius: 9px;
+                                background: m.id == root.selected-id && root.view == "reuniao" ? Theme.accent-soft : (ta.has-hover ? Theme.raised : transparent);
+                                VerticalLayout {
+                                    padding-left: 12px; padding-right: 12px; padding-top: 9px; padding-bottom: 9px;
+                                    spacing: 4px;
+                                    Text { text: m.title; color: Theme.text; font-weight: 600; overflow: elide; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        if m.busy: Pulse { size: 7px; y: (parent.height - self.height) / 2; }
+                                        if m.failed: Rectangle { width: 7px; height: 7px; y: (parent.height - self.height) / 2; border-radius: 3.5px; background: Theme.danger; }
+                                        Text {
+                                            text: m.status != "" ? m.status : m.meta;
+                                            color: m.failed ? Theme.danger : m.status != "" ? Theme.accent : Theme.muted;
+                                            font-size: 12px;
+                                            overflow: elide;
+                                            horizontal-stretch: 1;
+                                        }
+                                    }
                                 }
+                                ta := TouchArea { clicked => { root.select(m.id); } mouse-cursor: pointer; }
                             }
-                            ta := TouchArea { clicked => { root.select(m.id); } mouse-cursor: pointer; }
-                        }
-                        if root.meetings.length == 0: Text {
-                            text: root.query == "" ? "Nenhuma reunião ainda.\nGrave ou importe um áudio." : "Nada encontrado.";
-                            color: Theme.muted;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
                         }
                     }
+                    if root.list-error != "": EmptyState { error: true; title: "Erro ao carregar"; body: root.list-error; }
+                    if root.list-error == "" && root.meetings.length == 0: EmptyState {
+                        title: root.query == "" ? "Nenhuma reunião ainda" : "Nada encontrado";
+                        body: root.query == "" ? "Grave ou importe um áudio para começar." : "Tente outra palavra da conversa ou do título.";
+                    }
                 }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Chip { label: "Reuniões"; selected: root.view == "reuniao"; clicked => { root.set-view("reuniao"); } }
-                    Chip { label: "Vozes"; selected: root.view == "vozes"; clicked => { root.set-view("vozes"); } }
-                    Chip { label: "Ajustes"; selected: root.view == "config"; clicked => { root.set-view("config"); } }
+                Segments {
+                    HorizontalLayout {
+                        padding: 3px;
+                        spacing: 2px;
+                        Segment { horizontal-stretch: 1; label: "Reuniões"; selected: root.view == "reuniao"; clicked => { root.set-view("reuniao"); } }
+                        Segment { horizontal-stretch: 1; label: "Vozes"; selected: root.view == "vozes"; clicked => { root.set-view("vozes"); } }
+                        Segment { horizontal-stretch: 1; label: "Ajustes"; selected: root.view == "config"; clicked => { root.set-view("config"); } }
+                    }
                 }
             }
         }
@@ -286,142 +415,242 @@ export component App inherits Window {
         Rectangle {
             horizontal-stretch: 1;
 
-            // reunião
-            if root.view == "reuniao" && root.selected-id == "": VerticalLayout {
-                alignment: center;
-                spacing: 8px;
-                Text { text: "Selecione uma reunião"; color: Theme.text; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
-                Text { text: "ou grave uma nova — a transcrição e a ata ficam prontas depois."; color: Theme.muted; horizontal-alignment: center; }
+            // nenhuma reunião aberta
+            if root.view == "reuniao" && root.selected-id == "": EmptyState {
+                title: root.meetings.length == 0 ? "Grave a primeira reunião" : "Escolha uma reunião";
+                body: "A transcrição, os falantes e a ata ficam prontos depois que a gravação termina.";
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Button { label: "●  Gravar reunião"; kind: "primary"; clicked => { root.open-record(); } }
+                    Button { label: "Importar áudio"; clicked => { root.import-file(); } }
+                }
             }
+
+            // reunião aberta
             if root.view == "reuniao" && root.selected-id != "": VerticalLayout {
-                padding: 20px;
-                spacing: 12px;
+                padding: 22px;
+                padding-bottom: 26px;
+                spacing: 14px;
                 HorizontalLayout {
                     spacing: 8px;
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        spacing: 2px;
+                        spacing: 3px;
                         Text { text: root.d-title; font-size: 22px; font-weight: 800; color: Theme.text; overflow: elide; }
-                        Text { text: root.d-meta; color: Theme.muted; font-size: 13px; }
+                        Text { text: root.d-meta; color: Theme.muted; font-size: 13px; overflow: elide; }
                     }
-                    Action { label: "Exportar .md"; enabled: !root.d-busy; clicked => { root.export-md(); } }
-                    Action { label: "Enviar à wiki"; enabled: !root.d-busy && root.d-summary != ""; clicked => { root.send-wiki(); } }
-                    Action { label: "Reprocessar"; enabled: !root.d-busy && root.has-audio; clicked => { root.reprocess(); } }
-                    Action { label: "Apagar"; danger: true; clicked => { root.ask-delete(); } }
+                    if !root.narrow: Button { label: "Exportar .md"; kind: "ghost"; enabled: !root.d-busy; clicked => { root.export-md(); } }
+                    if !root.narrow: Button { label: "Enviar à wiki"; kind: "ghost"; enabled: !root.d-busy && root.d-summary != ""; clicked => { root.send-wiki(); } }
+                    if !root.narrow: Button { label: "Reprocessar"; kind: "ghost"; enabled: !root.d-busy && root.has-audio; clicked => { root.reprocess(); } }
+                    if !root.narrow: Button { label: "Apagar"; kind: "danger-soft"; clicked => { root.ask-delete(); } }
+                }
+                if root.narrow: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Button { label: "Exportar .md"; enabled: !root.d-busy; clicked => { root.export-md(); } }
+                    Button { label: "Wiki"; enabled: !root.d-busy && root.d-summary != ""; clicked => { root.send-wiki(); } }
+                    Button { label: "Reprocessar"; enabled: !root.d-busy && root.has-audio; clicked => { root.reprocess(); } }
+                    Button { label: "Apagar"; kind: "danger-soft"; clicked => { root.ask-delete(); } }
                 }
                 if root.d-status != "": Rectangle {
-                    height: 36px;
-                    border-radius: 8px;
-                    background: (root.d-failed ? Theme.danger : Theme.accent).with-alpha(0.14);
-                    Text { x: 12px; text: root.d-status; color: Theme.text; vertical-alignment: center; overflow: elide; width: parent.width - 24px; }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Chip { label: "Ata"; selected: root.tab == "ata"; clicked => { root.tab = "ata"; } }
-                    Chip { label: "Transcrição"; selected: root.tab == "transcricao"; clicked => { root.tab = "transcricao"; } }
-                    Chip { label: "Falantes"; selected: root.tab == "falantes"; clicked => { root.tab = "falantes"; } }
-                }
-                Rectangle {
-                    vertical-stretch: 1;
-                    border-radius: 10px;
-                    background: Theme.panel;
-                    clip: true;
-                    if root.tab == "ata": ScrollView {
-                        VerticalLayout {
-                            alignment: start;
-                            padding: 18px;
-                            spacing: 8px;
-                            if root.d-summary == "": Text { text: root.d-busy ? "A ata aparece quando o processamento terminar." : "Sem ata."; color: Theme.muted; }
-                            if root.d-summary != "": Section { text: "RESUMO"; }
-                            if root.d-summary != "": Text { text: root.d-summary; color: Theme.text; wrap: word-wrap; }
-                            if root.d-decisions.length > 0: Section { text: "DECISÕES"; }
-                            for d in root.d-decisions: Text { text: "•  " + d; color: Theme.text; wrap: word-wrap; }
-                            if root.d-tasks.length > 0: Section { text: "TAREFAS"; }
-                            for t[i] in root.d-tasks: Rectangle {
-                                height: 30px;
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    Rectangle {
-                                        width: 18px; height: 18px; y: 6px; border-radius: 4px;
-                                        border-width: 2px; border-color: t.done ? Theme.ok : Theme.muted;
-                                        background: t.done ? Theme.ok : transparent;
-                                    }
-                                    Text { text: t.text + (t.who != "" ? "  —  " + t.who : ""); color: t.done ? Theme.muted : Theme.text; vertical-alignment: center; overflow: elide; }
-                                }
-                                TouchArea { clicked => { root.toggle-task(i); } mouse-cursor: pointer; }
-                            }
-                            if root.d-open.length > 0: Section { text: "PONTOS EM ABERTO"; }
-                            for d in root.d-open: Text { text: "•  " + d; color: Theme.text; wrap: word-wrap; }
-                        }
-                    }
-                    if root.tab == "transcricao": ScrollView {
-                        VerticalLayout {
-                            alignment: start;
-                            padding: 12px;
-                            spacing: 2px;
-                            if root.lines.length == 0: Text { text: root.d-busy ? "A transcrição aparece quando o processamento terminar." : "Sem transcrição."; color: Theme.muted; }
-                            for l in root.lines: Rectangle {
-                                border-radius: 6px;
-                                background: l.active ? Theme.accent.with-alpha(0.2) : (lta.has-hover ? Theme.raised : transparent);
-                                HorizontalLayout {
-                                    padding: 8px;
-                                    spacing: 10px;
-                                    Text { text: l.time; color: Theme.muted; font-size: 12px; width: 44px; vertical-alignment: top; }
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        spacing: 1px;
-                                        Text { text: l.speaker; color: l.color; font-weight: 700; font-size: 12px; }
-                                        Text { text: l.text; color: Theme.text; wrap: word-wrap; }
-                                    }
-                                }
-                                lta := TouchArea { clicked => { root.seek-line(l.start); } mouse-cursor: pointer; }
-                            }
-                        }
-                    }
-                    if root.tab == "falantes": ScrollView {
-                        VerticalLayout {
-                            alignment: start;
-                            padding: 18px;
-                            spacing: 10px;
-                            if root.speakers.length == 0: Text { text: "Nenhum falante identificado."; color: Theme.muted; }
-                            for s in root.speakers: Rectangle {
-                                height: 52px;
-                                border-radius: 8px;
-                                background: Theme.raised;
-                                HorizontalLayout {
-                                    padding: 10px;
-                                    spacing: 10px;
-                                    Rectangle { width: 14px; height: 14px; y: 14px; border-radius: 7px; background: s.color; }
-                                    if root.rename-cluster != s.cluster: VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        Text { text: s.name; color: Theme.text; font-weight: 700; }
-                                        Text { text: s.detail; color: Theme.muted; font-size: 12px; }
-                                    }
-                                    if root.rename-cluster != s.cluster: Action { label: "Nomear"; clicked => { root.begin-rename(s.cluster, s.name); } }
-                                    if root.rename-cluster == s.cluster: LineEdit {
-                                        horizontal-stretch: 1;
-                                        text <=> root.rename-text;
-                                        placeholder-text: "Nome";
-                                        accepted(t) => { root.commit-rename(s.cluster, t, true); }
-                                    }
-                                    if root.rename-cluster == s.cluster: Action { label: "Salvar e lembrar"; primary: true; clicked => { root.commit-rename(s.cluster, root.rename-text, true); } }
-                                    if root.rename-cluster == s.cluster: Action { label: "Só aqui"; clicked => { root.commit-rename(s.cluster, root.rename-text, false); } }
-                                    if root.rename-cluster == s.cluster: Action { label: "✕"; clicked => { root.cancel-rename(); } }
-                                }
-                            }
-                        }
-                    }
-                }
-                // player
-                if root.has-audio: Rectangle {
-                    height: 54px;
-                    border-radius: 10px;
-                    background: Theme.panel;
+                    border-radius: Theme.radius;
+                    background: (root.d-failed ? Theme.danger : Theme.accent).with-alpha(0.10);
+                    border-width: 1px;
+                    border-color: (root.d-failed ? Theme.danger : Theme.accent).with-alpha(0.35);
                     HorizontalLayout {
                         padding: 10px;
+                        padding-left: 14px;
+                        spacing: 10px;
+                        if root.d-busy: Pulse { y: (parent.height - self.height) / 2; }
+                        if root.d-failed: Text { text: "!"; color: Theme.danger; font-weight: 800; vertical-alignment: center; }
+                        Text { text: root.d-status; color: Theme.text; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+                        if root.d-failed && root.has-audio: Button { label: "Tentar de novo"; kind: "danger"; clicked => { root.reprocess(); } }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Segments {
+                        HorizontalLayout {
+                            padding: 3px;
+                            spacing: 2px;
+                            Segment { label: "Ata"; selected: root.tab == "ata"; clicked => { root.tab = "ata"; } }
+                            Segment { label: "Transcrição"; count: root.lines.length > 0 ? root.lines.length : ""; selected: root.tab == "transcricao"; clicked => { root.tab = "transcricao"; } }
+                            Segment { label: "Falantes"; count: root.speakers.length > 0 ? root.speakers.length : ""; selected: root.tab == "falantes"; clicked => { root.tab = "falantes"; } }
+                        }
+                    }
+                }
+                Card {
+                    vertical-stretch: 1;
+                    clip: true;
+
+                    // ata
+                    if root.tab == "ata" && !root.has-ata: EmptyState {
+                        busy: root.d-busy;
+                        error: root.d-failed;
+                        title: root.d-busy ? "Gerando a ata…" : root.d-failed ? "A ata não foi gerada" : "Sem ata";
+                        body: root.d-busy ? "Ela aparece aqui quando o processamento terminar." : root.d-failed ? "Veja o motivo acima e reprocesse a reunião." : root.d-status == "" ? "O processamento terminou sem conteúdo para a ata." : "Esta reunião ainda não foi processada.";
+                    }
+                    if root.tab == "ata" && root.has-ata: ScrollView {
+                        VerticalLayout {
+                            alignment: start;
+                            padding: 22px;
+                            spacing: 20px;
+                            if root.d-summary != "": VerticalLayout {
+                                spacing: 8px;
+                                Label { text: "RESUMO"; }
+                                Text { text: root.d-summary; color: Theme.text; wrap: word-wrap; font-size: 14px; }
+                            }
+                            if root.d-decisions.length > 0: VerticalLayout {
+                                spacing: 8px;
+                                Label { text: "DECISÕES"; }
+                                for d in root.d-decisions: HorizontalLayout {
+                                    spacing: 10px;
+                                    Rectangle { width: 6px; height: 6px; y: 7px; border-radius: 3px; background: Theme.accent; }
+                                    Text { text: d; color: Theme.text; wrap: word-wrap; horizontal-stretch: 1; }
+                                }
+                            }
+                            if root.d-tasks.length > 0: VerticalLayout {
+                                spacing: 4px;
+                                Label { text: "TAREFAS"; }
+                                for t[i] in root.d-tasks: Rectangle {
+                                    border-radius: 8px;
+                                    background: tta.has-hover ? Theme.raised : transparent;
+                                    HorizontalLayout {
+                                        padding: 6px;
+                                        spacing: 10px;
+                                        Rectangle {
+                                            width: 18px; height: 18px; y: 1px;
+                                            border-radius: 5px;
+                                            border-width: 2px;
+                                            border-color: t.done ? Theme.ok : Theme.subtle;
+                                            background: t.done ? Theme.ok : transparent;
+                                            if t.done: Text { text: "✓"; color: white; font-size: 12px; font-weight: 800; }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: t.text; color: t.done ? Theme.muted : Theme.text; wrap: word-wrap; }
+                                            if t.who != "": Text { text: t.who; color: Theme.muted; font-size: 12px; }
+                                        }
+                                    }
+                                    tta := TouchArea { clicked => { root.toggle-task(i); } mouse-cursor: pointer; }
+                                }
+                            }
+                            if root.d-open.length > 0: VerticalLayout {
+                                spacing: 8px;
+                                Label { text: "PONTOS EM ABERTO"; }
+                                for d in root.d-open: HorizontalLayout {
+                                    spacing: 10px;
+                                    Rectangle { width: 6px; height: 6px; y: 7px; border-radius: 3px; background: Theme.warn; }
+                                    Text { text: d; color: Theme.text; wrap: word-wrap; horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                    }
+
+                    // transcrição (virtualizada: uma reunião de horas continua leve)
+                    if root.tab == "transcricao" && root.lines.length == 0: EmptyState {
+                        busy: root.d-busy;
+                        error: root.d-failed;
+                        title: root.d-busy ? "Transcrevendo…" : root.d-failed ? "A transcrição falhou" : "Sem transcrição";
+                        body: root.d-busy ? "O texto aparece aqui quando o processamento terminar." : root.d-failed ? "Veja o motivo acima e reprocesse a reunião." : root.d-status == "" ? "Nenhuma fala foi reconhecida neste áudio." : "Esta reunião ainda não foi processada.";
+                    }
+                    if root.tab == "transcricao" && root.lines.length > 0: ListView {
+                        for l in root.lines: Rectangle {
+                            Rectangle {
+                                x: 8px;
+                                y: 2px;
+                                width: parent.width - 16px;
+                                height: parent.height - 4px;
+                                border-radius: 8px;
+                                background: l.active ? Theme.accent-soft : (lta.has-hover ? Theme.raised : transparent);
+                                if l.active: Rectangle { x: 0; width: 3px; height: parent.height - 12px; border-radius: 1.5px; background: Theme.accent; }
+                                lta := TouchArea { clicked => { root.seek-line(l.start); } mouse-cursor: pointer; }
+                            }
+                            HorizontalLayout {
+                                padding-left: 18px; padding-right: 18px; padding-top: 10px; padding-bottom: 10px;
+                                spacing: 12px;
+                                Avatar { tint: l.color; y: 0; }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: l.speaker; color: l.color; font-weight: 700; font-size: 13px; }
+                                        Text { text: l.time; color: Theme.subtle; font-size: 12px; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text { text: l.text; color: Theme.text; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+
+                    // falantes
+                    if root.tab == "falantes" && root.speakers.length == 0: EmptyState {
+                        busy: root.d-busy;
+                        title: root.d-busy ? "Identificando quem falou…" : "Nenhum falante identificado";
+                        body: root.d-busy ? "Os falantes aparecem quando o processamento terminar." : "Reprocesse a reunião para separar as vozes.";
+                    }
+                    if root.tab == "falantes" && root.speakers.length > 0: ScrollView {
+                        VerticalLayout {
+                            alignment: start;
+                            padding: 16px;
+                            spacing: 8px;
+                            Text { text: "Dê nome a cada voz. “Salvar e lembrar” reconhece a pessoa nas próximas reuniões."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                            for s in root.speakers: Rectangle {
+                                border-radius: Theme.radius;
+                                background: Theme.raised;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Avatar { tint: s.color; size: 34px; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            Text { text: s.name; color: Theme.text; font-weight: 700; overflow: elide; }
+                                            Text { text: s.detail; color: Theme.muted; font-size: 12px; overflow: elide; }
+                                        }
+                                        if root.rename-cluster != s.cluster: Button { label: "Nomear"; y: (parent.height - self.height) / 2; clicked => { root.begin-rename(s.cluster, s.name); } }
+                                    }
+                                    if root.rename-cluster == s.cluster: HorizontalLayout {
+                                        spacing: 8px;
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            text <=> root.rename-text;
+                                            placeholder-text: "Nome da pessoa";
+                                            accepted(t) => { root.commit-rename(s.cluster, t, true); }
+                                        }
+                                        Button { label: "Salvar e lembrar"; kind: "primary"; clicked => { root.commit-rename(s.cluster, root.rename-text, true); } }
+                                        Button { label: "Só aqui"; clicked => { root.commit-rename(s.cluster, root.rename-text, false); } }
+                                        Button { label: "Cancelar"; kind: "ghost"; clicked => { root.cancel-rename(); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // player
+                if root.has-audio: Card {
+                    height: 56px;
+                    HorizontalLayout {
+                        padding: 10px;
+                        padding-left: 12px;
+                        padding-right: 16px;
                         spacing: 12px;
-                        Action { label: root.playing ? "❚❚" : "▶"; primary: true; width: 44px; clicked => { root.toggle-play(); } }
-                        Text { text: root.pos-text; color: Theme.muted; vertical-alignment: center; width: 46px; }
+                        Rectangle {
+                            width: 36px; height: 36px;
+                            border-radius: 18px;
+                            background: pta.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
+                            if root.audio-loading: Pulse { tint: white; size: 10px; }
+                            if !root.audio-loading: Text { text: root.playing ? "❚❚" : "▶"; color: white; font-size: 13px; x: root.playing ? 11px : 13px; }
+                            pta := TouchArea { clicked => { root.toggle-play(); } mouse-cursor: pointer; }
+                        }
+                        Text { text: root.audio-loading ? "Preparando o áudio…" : root.pos-text; color: Theme.muted; vertical-alignment: center; min-width: 46px; font-size: 13px; }
                         Slider {
                             horizontal-stretch: 1;
                             minimum: 0;
@@ -429,51 +658,60 @@ export component App inherits Window {
                             value <=> root.pos;
                             released(v) => { root.seek(v); }
                         }
-                        Text { text: root.dur-text; color: Theme.muted; vertical-alignment: center; width: 46px; }
+                        Text { text: root.dur-text; color: Theme.muted; vertical-alignment: center; width: 46px; font-size: 13px; horizontal-alignment: right; }
                     }
                 }
             }
 
             // vozes
             if root.view == "vozes": VerticalLayout {
-                padding: 20px;
-                spacing: 12px;
+                padding: 22px;
+                spacing: 14px;
                 Text { text: "Vozes salvas"; font-size: 22px; font-weight: 800; color: Theme.text; }
                 Text { text: "Quem você nomeia uma vez é reconhecido nas próximas reuniões. Fica tudo neste computador."; color: Theme.muted; wrap: word-wrap; }
-                HorizontalLayout {
-                    spacing: 10px;
-                    Action { label: "Cadastrar minha voz (~20 s)"; primary: true; clicked => { root.enroll-owner(); } }
-                    Text { text: root.enroll-state; color: Theme.muted; vertical-alignment: center; }
+                Card {
+                    HorizontalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text { text: "Sua voz"; color: Theme.text; font-weight: 700; }
+                            Text { text: root.enroll-state != "" ? root.enroll-state : "Grave ~20 s falando normalmente para o app reconhecer você."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                        }
+                        Button { label: "Cadastrar minha voz"; kind: "primary"; y: (parent.height - self.height) / 2; clicked => { root.enroll-owner(); } }
+                    }
                 }
-                ScrollView {
+                Card {
                     vertical-stretch: 1;
-                    VerticalLayout {
-                        alignment: start;
-                        spacing: 8px;
-                        if root.voices.length == 0: Text { text: "Nenhuma voz salva ainda."; color: Theme.muted; }
+                    clip: true;
+                    if root.voices.length == 0: EmptyState { title: "Nenhuma voz salva ainda"; body: "Nomeie um falante numa reunião com “Salvar e lembrar” ou cadastre a sua voz."; }
+                    if root.voices.length > 0: ListView {
                         for v in root.voices: Rectangle {
-                            height: 56px;
-                            border-radius: 8px;
-                            background: Theme.panel;
+                            height: 64px;
+                            Rectangle { x: 8px; y: 63px; width: parent.width - 16px; height: 1px; background: Theme.line; }
                             HorizontalLayout {
-                                padding: 10px;
+                                padding-left: 16px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
                                 spacing: 8px;
+                                Avatar { tint: Theme.accent; size: 34px; y: (parent.height - self.height) / 2; }
                                 if root.voice-edit-id != v.id: VerticalLayout {
                                     horizontal-stretch: 1;
-                                    Text { text: v.name; color: Theme.text; font-weight: 700; }
-                                    Text { text: v.detail; color: Theme.muted; font-size: 12px; }
+                                    alignment: center;
+                                    Text { text: v.name; color: Theme.text; font-weight: 700; overflow: elide; }
+                                    Text { text: v.detail; color: Theme.muted; font-size: 12px; overflow: elide; }
                                 }
                                 if root.voice-edit-id == v.id: LineEdit {
                                     horizontal-stretch: 1;
                                     text <=> root.voice-edit;
                                     accepted(t) => { root.voice-commit(v.id, t); }
                                 }
-                                if root.voice-edit-id == v.id: Action { label: "Salvar"; primary: true; clicked => { root.voice-commit(v.id, root.voice-edit); } }
-                                if root.voice-edit-id != v.id: Action { label: "Renomear"; clicked => { root.voice-begin(v.id, v.name); } }
-                                if root.voice-merge-from == -1: Action { label: "Juntar…"; clicked => { root.voice-merge(v.id, -2); } }
-                                if root.voice-merge-from != -1 && root.voice-merge-from != v.id: Action { label: "Juntar aqui"; primary: true; clicked => { root.voice-merge(root.voice-merge-from, v.id); } }
-                                if root.voice-merge-from == v.id: Action { label: "Cancelar"; clicked => { root.voice-merge(-1, -1); } }
-                                Action { label: "Apagar"; danger: true; clicked => { root.voice-delete(v.id); } }
+                                if root.voice-edit-id == v.id: Button { label: "Salvar"; kind: "primary"; y: (parent.height - self.height) / 2; clicked => { root.voice-commit(v.id, root.voice-edit); } }
+                                if root.voice-edit-id != v.id: Button { label: "Renomear"; kind: "ghost"; y: (parent.height - self.height) / 2; clicked => { root.voice-begin(v.id, v.name); } }
+                                if root.voice-merge-from == -1: Button { label: "Juntar…"; kind: "ghost"; y: (parent.height - self.height) / 2; clicked => { root.voice-merge(v.id, -2); } }
+                                if root.voice-merge-from != -1 && root.voice-merge-from != v.id: Button { label: "Juntar aqui"; kind: "primary"; y: (parent.height - self.height) / 2; clicked => { root.voice-merge(root.voice-merge-from, v.id); } }
+                                if root.voice-merge-from == v.id: Button { label: "Cancelar"; y: (parent.height - self.height) / 2; clicked => { root.voice-merge(-1, -1); } }
+                                Button { label: "Apagar"; kind: "danger-soft"; y: (parent.height - self.height) / 2; clicked => { root.voice-delete(v.id); } }
                             }
                         }
                     }
@@ -484,38 +722,71 @@ export component App inherits Window {
             if root.view == "config": ScrollView {
                 VerticalLayout {
                     alignment: start;
-                    padding: 20px;
+                    padding: 22px;
                     spacing: 14px;
                     Text { text: "Ajustes"; font-size: 22px; font-weight: 800; color: Theme.text; }
-                    Section { text: "CHAVE DA GROQ"; }
-                    Text { text: "Fica no cofre do sistema (nunca em arquivo). " + root.key-state; color: Theme.muted; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        LineEdit { horizontal-stretch: 1; input-type: password; placeholder-text: "gsk_…"; text <=> root.key-input; accepted(_) => { root.save-key(); } }
-                        Action { label: "Salvar"; primary: true; clicked => { root.save-key(); } }
-                        Action { label: "Remover"; danger: true; clicked => { root.clear-key(); } }
+                    Card {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            Label { text: "CHAVE DA GROQ"; }
+                            Text { text: "Fica no cofre do sistema (nunca em arquivo). " + root.key-state; color: Theme.muted; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit { horizontal-stretch: 1; input-type: password; placeholder-text: "gsk_…"; text <=> root.key-input; accepted(_) => { root.save-key(); } }
+                                Button { label: "Salvar"; kind: "primary"; clicked => { root.save-key(); } }
+                                Button { label: "Remover"; kind: "danger-soft"; clicked => { root.clear-key(); } }
+                            }
+                        }
                     }
-                    Section { text: "APARÊNCIA E SISTEMA"; }
-                    HorizontalLayout { spacing: 10px; Switch { text: "Tema escuro"; checked <=> root.cfg-dark; toggled => { root.set-dark(root.cfg-dark); } } }
-                    HorizontalLayout { spacing: 10px; Switch { text: "Abrir ao iniciar o computador"; checked <=> root.cfg-autostart; toggled => { root.set-autostart(root.cfg-autostart); } } }
-                    if root.cfg-hotkey != "": Text { text: root.cfg-hotkey; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                    Section { text: "ATUALIZAÇÃO"; }
-                    Text { text: root.update-text; color: Theme.muted; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Action { label: "Verificar agora"; enabled: !root.update-busy; clicked => { root.check-update(); } }
-                        if root.update-available: Action { label: root.update-busy ? "Baixando…" : "Atualizar e reiniciar"; primary: true; enabled: !root.update-busy; clicked => { root.apply-update(); } }
+                    Card {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            Label { text: "APARÊNCIA E SISTEMA"; }
+                            Switch { text: "Tema escuro"; checked <=> root.cfg-dark; toggled => { root.set-dark(root.cfg-dark); } }
+                            Switch { text: "Abrir ao iniciar o computador"; checked <=> root.cfg-autostart; toggled => { root.set-autostart(root.cfg-autostart); } }
+                            if root.cfg-hotkey != "": Text { text: root.cfg-hotkey; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        }
                     }
-                    Section { text: "RECONHECIMENTO DE VOZ"; }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Limiar de semelhança (0,30 a 0,80)"; color: Theme.text; vertical-alignment: center; }
-                        LineEdit { width: 80px; text <=> root.cfg-threshold; accepted(t) => { root.set-threshold(t); } }
-                        Text { text: "menor reconhece mais, mas erra mais"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                    Card {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            Label { text: "ATUALIZAÇÃO"; }
+                            Text { text: root.update-text; color: Theme.muted; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Button { label: "Verificar agora"; enabled: !root.update-busy; clicked => { root.check-update(); } }
+                                if root.update-available: Button { label: root.update-busy ? "Baixando…" : "Atualizar e reiniciar"; kind: "primary"; busy: root.update-busy; enabled: !root.update-busy; clicked => { root.apply-update(); } }
+                            }
+                        }
                     }
-                    Section { text: "AVISO DE GRAVAÇÃO (LGPD)"; }
-                    Text { text: root.lgpd-text; color: Theme.text; wrap: word-wrap; }
-                    HorizontalLayout { Action { label: "Copiar aviso"; clicked => { root.copy-lgpd(); } } }
+                    Card {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            Label { text: "RECONHECIMENTO DE VOZ"; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { text: "Limiar de semelhança (0,30 a 0,80)"; color: Theme.text; vertical-alignment: center; }
+                                LineEdit { width: 80px; text <=> root.cfg-threshold; accepted(t) => { root.set-threshold(t); } }
+                                Button { label: "Salvar"; clicked => { root.set-threshold(root.cfg-threshold); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            Text { text: "Menor reconhece mais pessoas, mas erra mais."; color: Theme.muted; font-size: 12px; }
+                        }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            Label { text: "AVISO DE GRAVAÇÃO (LGPD)"; }
+                            Text { text: root.lgpd-text; color: Theme.text; wrap: word-wrap; }
+                            HorizontalLayout { alignment: start; Button { label: "Copiar aviso"; clicked => { root.copy-lgpd(); } } }
+                        }
+                    }
                 }
             }
         }
@@ -526,21 +797,24 @@ export component App inherits Window {
         x: parent.width - self.width - 10px;
         y: parent.height - self.height - 6px;
         text: root.version;
-        color: Theme.muted.with-alpha(0.7);
+        color: Theme.subtle.with-alpha(0.8);
         font-size: 11px;
     }
 
     // aviso rápido
     if root.toast != "": Rectangle {
-        x: 320px + (parent.width - 320px - self.width) / 2;
-        y: parent.height - 100px;
-        width: min(560px, parent.width - 360px);
-        height: tt.preferred-height + 22px;
+        x: root.side-w + (parent.width - root.side-w - self.width) / 2;
+        y: parent.height - self.height - 92px;
+        width: min(520px, parent.width - root.side-w - 40px);
+        height: tt.preferred-height + 24px;
         border-radius: 12px;
-        background: Theme.text;
+        background: Theme.dark ? #2a2f39 : #1b1f26;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #00000055;
+        drop-shadow-offset-y: 4px;
         tt := Text {
-            x: 16px; width: parent.width - 32px; y: 11px;
-            text: root.toast; color: Theme.bg; wrap: word-wrap; horizontal-alignment: center;
+            x: 16px; width: parent.width - 32px; y: 12px;
+            text: root.toast; color: #f1f3f6; wrap: word-wrap; horizontal-alignment: center;
         }
     }
 
@@ -548,82 +822,101 @@ export component App inherits Window {
     if root.rec-dialog: FocusScope {
         init => { self.focus(); }
         key-pressed(e) => { if (e.text == Key.Escape) { root.cancel-record(); accept } else { reject } }
-        Rectangle {
-        background: #000000a0;
-        TouchArea { clicked => { root.cancel-record(); } }
-        Rectangle {
-            width: min(480px, parent.width - 40px);
-            height: dlg.preferred-height;
-            border-radius: 14px;
-            background: Theme.panel;
-            border-width: 1px;
-            border-color: Theme.line;
-            TouchArea { }
-            dlg := VerticalLayout {
-                padding: 22px;
-                spacing: 12px;
-                Text { text: "Nova gravação"; font-size: 18px; font-weight: 800; color: Theme.text; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Chip { label: "Online (mic + áudio do sistema)"; selected: root.rec-online; clicked => { root.rec-online = true; } }
-                    Chip { label: "Presencial (só mic)"; selected: !root.rec-online; clicked => { root.rec-online = false; } }
-                }
-                HorizontalLayout {
-                    spacing: 10px;
-                    Text { text: "Nº de participantes (opcional)"; color: Theme.text; vertical-alignment: center; }
-                    LineEdit { width: 70px; text <=> root.rec-people; placeholder-text: "auto"; }
-                }
-                Rectangle {
-                    border-radius: 8px;
-                    background: Theme.raised;
+        Overlay {
+            TouchArea { clicked => { root.cancel-record(); } }
+            Rectangle {
+                width: min(500px, parent.width - 40px);
+                height: dlg.preferred-height;
+                border-radius: 16px;
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.line;
+                drop-shadow-blur: 30px;
+                drop-shadow-color: #00000066;
+                TouchArea { }
+                dlg := VerticalLayout {
+                    padding: 24px;
+                    spacing: 16px;
                     VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
-                        Text { text: "Avise os participantes"; font-weight: 700; color: Theme.text; }
-                        Text { text: root.lgpd-text; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                        HorizontalLayout { Action { label: "Copiar aviso"; clicked => { root.copy-lgpd(); } } }
+                        spacing: 4px;
+                        Text { text: "Nova gravação"; font-size: 19px; font-weight: 800; color: Theme.text; }
+                        Text { text: "Escolha de onde vem o áudio."; color: Theme.muted; font-size: 13px; }
                     }
-                }
-                if root.rec-error != "": Text { text: root.rec-error; color: Theme.danger; wrap: word-wrap; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
-                    Action { label: "Cancelar"; clicked => { root.cancel-record(); } }
-                    Action { label: "● Começar a gravar"; primary: true; clicked => { root.start-record(); } }
+                    Segments {
+                        HorizontalLayout {
+                            padding: 3px;
+                            spacing: 2px;
+                            Segment { horizontal-stretch: 1; label: "Online (mic + sistema)"; selected: root.rec-online; clicked => { root.rec-online = true; } }
+                            Segment { horizontal-stretch: 1; label: "Presencial (só mic)"; selected: !root.rec-online; clicked => { root.rec-online = false; } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text { text: "Nº de participantes (opcional)"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                        LineEdit { width: 80px; text <=> root.rec-people; placeholder-text: "auto"; }
+                    }
+                    Rectangle {
+                        border-radius: Theme.radius;
+                        background: Theme.raised;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 6px;
+                            Text { text: "Avise os participantes"; font-weight: 700; color: Theme.text; }
+                            Text { text: root.lgpd-text; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                            HorizontalLayout { alignment: start; Button { label: "Copiar aviso"; kind: "ghost"; pad: 8px; clicked => { root.copy-lgpd(); } } }
+                        }
+                    }
+                    if root.rec-error != "": Rectangle {
+                        border-radius: 8px;
+                        background: Theme.danger.with-alpha(0.12);
+                        // layout (e não x/y no texto): a altura acompanha o erro com várias linhas
+                        HorizontalLayout {
+                            padding: 10px;
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Text { text: root.rec-error; color: Theme.danger; wrap: word-wrap; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button { label: "Cancelar"; kind: "ghost"; clicked => { root.cancel-record(); } }
+                        Button { label: "●  Começar a gravar"; kind: "primary"; clicked => { root.start-record(); } }
+                    }
                 }
             }
         }
-    }
     }
 
     // confirmação de apagar
     if root.confirm-delete: FocusScope {
         init => { self.focus(); }
         key-pressed(e) => { if (e.text == Key.Escape) { root.delete-meeting(false); accept } else { reject } }
-        Rectangle {
-        background: #000000a0;
-        TouchArea { clicked => { root.delete-meeting(false); } }
-        Rectangle {
-            width: 420px;
-            height: cd.preferred-height;
-            border-radius: 14px;
-            background: Theme.panel;
-            border-width: 1px;
-            border-color: Theme.line;
-            TouchArea { }
-            cd := VerticalLayout {
-                padding: 22px;
-                spacing: 12px;
-                Text { text: "Apagar esta reunião?"; font-size: 18px; font-weight: 800; color: Theme.text; }
-                Text { text: "O áudio, a transcrição e a ata saem deste computador. Não dá para desfazer."; color: Theme.muted; wrap: word-wrap; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
-                    Action { label: "Cancelar"; clicked => { root.delete-meeting(false); } }
-                    Action { label: "Apagar"; danger: true; clicked => { root.delete-meeting(true); } }
+        Overlay {
+            TouchArea { clicked => { root.delete-meeting(false); } }
+            Rectangle {
+                width: min(440px, parent.width - 40px);
+                height: cd.preferred-height;
+                border-radius: 16px;
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.line;
+                drop-shadow-blur: 30px;
+                drop-shadow-color: #00000066;
+                TouchArea { }
+                cd := VerticalLayout {
+                    padding: 24px;
+                    spacing: 12px;
+                    Text { text: "Apagar esta reunião?"; font-size: 19px; font-weight: 800; color: Theme.text; }
+                    Text { text: "O áudio, a transcrição e a ata saem deste computador. Não dá para desfazer."; color: Theme.muted; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button { label: "Cancelar"; kind: "ghost"; clicked => { root.delete-meeting(false); } }
+                        Button { label: "Apagar"; kind: "danger"; clicked => { root.delete-meeting(true); } }
+                    }
                 }
             }
         }
-    }
     }
 }
