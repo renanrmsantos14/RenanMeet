@@ -2,6 +2,8 @@
 //! RenanMeet (desktop): grava, mostra a reunião e chama o processamento em outro processo,
 //! para que a RAM da análise seja devolvida ao sistema assim que ela termina.
 
+#[cfg(feature = "bench")]
+mod bench;
 mod player;
 mod sys;
 mod tray;
@@ -40,6 +42,10 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("process") {
         return process_headless(args.get(2).ok_or_else(|| anyhow!("uso: renanmeet process <id>"))?);
+    }
+    #[cfg(feature = "bench")]
+    if args.get(1).map(String::as_str) == Some("bench") {
+        return bench::run();
     }
     run_ui()
 }
@@ -695,16 +701,7 @@ fn strings(v: &[String]) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(v.iter().map(|s| SharedString::from(s.as_str())).collect::<Vec<_>>()))
 }
 
-fn run_ui() -> Result<()> {
-    std::fs::create_dir_all(data_dir())?;
-    // instância única: um segundo app resetaria as reuniões em processamento do primeiro
-    let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(data_dir().join("app.lock"))?;
-    if lock.try_lock().is_err() {
-        eprintln!("O RenanMeet já está aberto (veja a bandeja do sistema).");
-        return Ok(());
-    }
-    update::cleanup_old();
-    let ui = App::new()?;
+fn build_ctx(ui: &App, tray: Option<tray::Tray>) -> Result<Rc<RefCell<Ctx>>> {
     let (tx, rx) = channel();
     let ctx = Rc::new(RefCell::new(Ctx {
         ui: ui.as_weak(),
@@ -722,7 +719,7 @@ fn run_ui() -> Result<()> {
         tx,
         rx,
         tick: 0,
-        tray: tray::Tray::new(),
+        tray,
         quitting: false,
         update: None,
         next_update_check: Instant::now() + Duration::from_secs(60),
@@ -747,11 +744,14 @@ fn run_ui() -> Result<()> {
             }
         }
         let dark = c.db.setting("dark")?.as_deref() != Some("0");
-        set_dark(&ui, dark);
+        set_dark(ui, dark);
         c.refresh_list();
         c.settings_view();
     }
+    Ok(ctx)
+}
 
+fn wire(ui: &App, ctx: &Rc<RefCell<Ctx>>) {
     macro_rules! on {
         ($setter:ident, |$c:ident $(, $a:ident)*| $body:expr) => {{
             let ctx = ctx.clone();
@@ -917,6 +917,21 @@ fn run_ui() -> Result<()> {
             }
         });
     });
+}
+
+fn run_ui() -> Result<()> {
+    std::fs::create_dir_all(data_dir())?;
+    // instância única: um segundo app resetaria as reuniões em processamento do primeiro
+    let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(data_dir().join("app.lock"))?;
+    if lock.try_lock().is_err() {
+        eprintln!("O RenanMeet já está aberto (veja a bandeja do sistema).");
+        return Ok(());
+    }
+    update::cleanup_old();
+    let ui = App::new()?;
+    let ctx = build_ctx(&ui, tray::Tray::new())?;
+
+    wire(&ui, &ctx);
 
     let timer = slint::Timer::default();
     {

@@ -23,5 +23,9 @@ ksni = { version = "0.3", features = ["blocking"] }
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.27", default-features = false }
 
+[features]
+# medição da interface sem tela (`renanmeet bench`); fora do executável publicado
+bench = []
+
 [build-dependencies]
 slint-build = "1.19"
