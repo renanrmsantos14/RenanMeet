@@ -1,13 +1,13 @@
 # Acabamento do app (fonte, logo, animações, otimização)
 
 - Nível: 2 (pedido amplo: identidade visual, todas as telas e desempenho)
-- Etapa: 4 de 7 Go
-- Próximo passo: Renan dá o Go no card · com você
+- Etapa: 5 de 7 Construir (tarefa 0)
+- Próximo passo: tarefa 0, prints e medidas de antes · sozinho
 - Branch e PR: t3/app-completo-logo-animacoes · ainda não
 - Protótipo: logo B, M feito de onda sonora (SVG em `assets/logo.svg`, a criar na tarefa 2)
-- Go: pendente
+- Go: 30/11/2026 09:12 por Renan (card)
 - PROD: ainda não
-- Atualizado: 30/11/2026 09:07
+- Atualizado: 30/11/2026 09:12
 
 ## Levantamento (fato verificado)
 - Fonte hoje: nenhuma definida; o Slint usa a fonte do sistema (Linux: Noto Sans; Windows: Segoe UI).
