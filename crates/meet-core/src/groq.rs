@@ -182,6 +182,7 @@ fn parse_segments(v: &Value) -> Result<Vec<SttSegment>> {
     if let Some(words) = v["words"].as_array() {
         for w in words {
             let (Some(start), Some(end)) = (w["start"].as_f64(), w["end"].as_f64()) else { continue };
+            let end = end.max(start); // tempo invertido não pode virar duração negativa adiante
             let text = w["word"].as_str().unwrap_or("").trim();
             if text.is_empty() {
                 continue;

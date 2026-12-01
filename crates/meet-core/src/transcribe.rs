@@ -110,14 +110,12 @@ fn dedupe_hallucinations(segs: Vec<SttSegment>) -> Vec<SttSegment> {
 }
 
 /// Frase: unidade que recebe um falante só. `parts` são os tempos das palavras (ou o do trecho
-/// inteiro, quando a resposta não trouxe palavras). `pause_after`: terminou numa pausa, não em pontuação.
+/// inteiro, quando a resposta não trouxe palavras).
 struct Phrase {
     start: f64,
     end: f64,
     text: String,
-    no_speech: f64,
     parts: Vec<(f64, f64)>,
-    pause_after: bool,
 }
 
 /// Tempo da palavra para a votação: o Whisper estica palavras sobre o silêncio; conta só o fim dela.
@@ -128,13 +126,13 @@ fn word_span(w: &SttWord) -> (f64, f64) {
 /// Quebra o trecho em frases: depois de palavra com `.?!…` no fim ou de pausa ≥ `PAUSE_SECS`.
 fn phrases(s: &SttSegment) -> Vec<Phrase> {
     if s.words.is_empty() {
-        return vec![Phrase { start: s.start, end: s.end, text: s.text.clone(), no_speech: s.no_speech, parts: vec![(s.start, s.end)], pause_after: false }];
+        return vec![Phrase { start: s.start, end: s.end, text: s.text.clone(), parts: vec![(s.start, s.end)] }];
     }
     let mut out = Vec::new();
     let mut cur: Option<Phrase> = None;
     for (i, w) in s.words.iter().enumerate() {
         let (start, end) = word_span(w);
-        let p = cur.get_or_insert_with(|| Phrase { start, end, text: String::new(), no_speech: s.no_speech, parts: Vec::new(), pause_after: false });
+        let p = cur.get_or_insert_with(|| Phrase { start, end, text: String::new(), parts: Vec::new() });
         if !p.text.is_empty() {
             p.text.push(' ');
         }
@@ -142,10 +140,7 @@ fn phrases(s: &SttSegment) -> Vec<Phrase> {
         p.end = end;
         p.parts.push((start, end));
         let pause = s.words.get(i + 1).is_some_and(|n| word_span(n).0 - end >= PAUSE_SECS);
-        if w.text.ends_with(['.', '?', '!', '…']) {
-            out.extend(cur.take());
-        } else if pause {
-            p.pause_after = true;
+        if pause || w.text.ends_with(['.', '?', '!', '…']) {
             out.extend(cur.take());
         }
     }
@@ -179,31 +174,34 @@ fn speaker(p: &Phrase, voice: &[Span]) -> Option<i64> {
     })
 }
 
-/// Cola o falante em cada frase. A pausa só separa quando os dois lados são de pessoas diferentes:
-/// senão é a mesma frase (o lado sem voz não conta no tempo). Frase sem falante e com `no_speech` ≥
+/// Cola o falante em cada frase. Dentro de um trecho do Whisper, a quebra só fica quando os dois
+/// lados são de pessoas diferentes: senão é a mesma linha (abreviação como "Dr." ou pausa de quem
+/// pensa), e o lado sem voz não conta no tempo. Linha sem falante e com `no_speech` ≥
 /// `NO_SPEECH_DROP` é alucinação do Whisper e é descartada.
 pub fn attribute(segs: &[SttSegment], voice: &[Span]) -> Vec<Segment> {
-    // (linha, no_speech, terminou em pausa: pode se juntar com a seguinte)
-    let mut out: Vec<(Segment, f64, bool)> = Vec::new();
-    for p in segs.iter().flat_map(phrases) {
-        let cluster = speaker(&p, voice);
-        match out.last_mut() {
-            Some((prev, _, open)) if *open && (prev.cluster == cluster || prev.cluster.is_none() || cluster.is_none()) => {
-                if prev.cluster.is_none() && cluster.is_some() {
-                    prev.start = p.start;
+    let mut out = Vec::new();
+    for s in segs {
+        let mut lines: Vec<Segment> = Vec::new();
+        for p in phrases(s) {
+            let cluster = speaker(&p, voice);
+            match lines.last_mut() {
+                Some(prev) if prev.cluster == cluster || prev.cluster.is_none() || cluster.is_none() => {
+                    if prev.cluster.is_none() && cluster.is_some() {
+                        prev.start = p.start;
+                    }
+                    if cluster.is_some() || prev.cluster.is_none() {
+                        prev.end = p.end;
+                    }
+                    prev.text.push(' ');
+                    prev.text.push_str(&p.text);
+                    prev.cluster = prev.cluster.or(cluster);
                 }
-                if cluster.is_some() || prev.cluster.is_none() {
-                    prev.end = p.end;
-                }
-                prev.text.push(' ');
-                prev.text.push_str(&p.text);
-                prev.cluster = prev.cluster.or(cluster);
-                *open = p.pause_after;
+                _ => lines.push(Segment { start: p.start, end: p.end, text: p.text, cluster }),
             }
-            _ => out.push((Segment { start: p.start, end: p.end, text: p.text, cluster }, p.no_speech, p.pause_after)),
         }
+        out.extend(lines.into_iter().filter(|l| l.cluster.is_some() || s.no_speech < NO_SPEECH_DROP));
     }
-    out.into_iter().filter(|(s, no_speech, _)| s.cluster.is_some() || *no_speech < NO_SPEECH_DROP).map(|(s, ..)| s).collect()
+    out
 }
 
 #[cfg(test)]
@@ -276,6 +274,13 @@ mod tests {
         assert_eq!(textos(&attribute(&[s.clone()], &[sp(0.0, 1.0, 0), sp(1.5, 3.0, 1)])), vec![("um dois", Some(0)), ("tres quatro", Some(1))]);
         // mesma pessoa dos dois lados da pausa: continua uma linha só
         assert_eq!(textos(&attribute(&[s], &[sp(0.0, 3.0, 0)])), vec![("um dois tres quatro", Some(0))]);
+    }
+
+    #[test]
+    fn abreviacao_com_ponto_nao_vira_linha_solta() {
+        let w = [("O", 0.0, 0.2), ("Dr.", 0.2, 0.5), ("Paulo", 0.5, 0.9), ("chegou.", 0.9, 1.4), ("Ótimo.", 1.6, 2.0)];
+        let s = com_palavras(stt(0.0, 2.0, "O Dr. Paulo chegou. Ótimo."), 0.0, &w);
+        assert_eq!(textos(&attribute(&[s], &[sp(0.0, 1.5, 0), sp(1.5, 2.2, 1)])), vec![("O Dr. Paulo chegou.", Some(0)), ("Ótimo.", Some(1))]);
     }
 
     #[test]
