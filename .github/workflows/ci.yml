@@ -1,9 +1,13 @@
-# Confere cada PR que mexe no app: compila no Linux e no Windows e roda os testes do app no Linux.
-# O Windows não compila nas máquinas de desenvolvimento (falta MSVC); é aqui que o código só de Windows é provado.
+# Confere cada PR que mexe no app: testes do núcleo e do app no Linux e compilação no Windows
+# (o Windows não compila nas máquinas de desenvolvimento; é aqui que o código só de Windows é provado).
+# Também roda na main depois do merge, só para deixar o cache quente: um PR restaura o cache da main.
 name: CI
 
 on:
   pull_request:
+    paths: [crates/**, assets/**, Cargo.toml, Cargo.lock, .github/workflows/ci.yml]
+  push:
+    branches: [main]
     paths: [crates/**, assets/**, Cargo.toml, Cargo.lock, .github/workflows/ci.yml]
 
 permissions:
@@ -13,24 +17,33 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # sem debuginfo: compila e linka mais rápido e o cache fica menor
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest]
-    runs-on: ${{ matrix.os }}
+  linux:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Dependências do Linux
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ci-${{ matrix.os }}
+          key: ci-linux
+      # cargo test já compila tudo; um cargo check antes só repetiria o trabalho
+      - name: Testes do núcleo e do app
+        run: cargo test --locked -p meet-core -p meet-app
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-windows
       - name: Compilar o app
         run: cargo check --locked -p meet-app
-      - name: Testes do app
-        if: runner.os == 'Linux'
-        run: cargo test --locked -p meet-app
