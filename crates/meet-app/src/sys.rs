@@ -32,11 +32,20 @@ fn autostart_file() -> PathBuf {
     dirs::config_dir().unwrap_or_default().join("autostart").join("renanmeet.desktop")
 }
 
+/// `reg.exe` sem abrir janela de console (o app não tem console próprio)
+#[cfg(windows)]
+fn reg() -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut c = Command::new("reg");
+    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    c
+}
+
 pub fn autostart_enabled() -> bool {
     #[cfg(target_os = "linux")]
     return autostart_file().exists();
     #[cfg(windows)]
-    return Command::new("reg").args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "RenanMeet"]).output().map(|o| o.status.success()).unwrap_or(false);
+    return reg().args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "RenanMeet"]).output().map(|o| o.status.success()).unwrap_or(false);
 }
 
 pub fn set_autostart(on: bool) -> Result<()> {
@@ -55,9 +64,9 @@ pub fn set_autostart(on: bool) -> Result<()> {
     {
         let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
         let st = if on {
-            Command::new("reg").args(["add", key, "/v", "RenanMeet", "/t", "REG_SZ", "/d", &format!("\"{}\" --minimizado", exe.display()), "/f"]).status()?
+            reg().args(["add", key, "/v", "RenanMeet", "/t", "REG_SZ", "/d", &format!("\"{}\" --minimizado", exe.display()), "/f"]).status()?
         } else {
-            Command::new("reg").args(["delete", key, "/v", "RenanMeet", "/f"]).status()?
+            reg().args(["delete", key, "/v", "RenanMeet", "/f"]).status()?
         };
         if !st.success() {
             bail!("não consegui mexer na inicialização do Windows");
