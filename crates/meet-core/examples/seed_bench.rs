@@ -21,6 +21,8 @@ fn meeting(id: String, title: String, secs: f64, audio: Option<String>) -> Meeti
 }
 
 fn main() -> anyhow::Result<()> {
+    // dados sintéticos nunca no banco real: sem a variável, data_dir() cairia na pasta do usuário
+    anyhow::ensure!(std::env::var_os("RENANMEET_DATA_DIR").is_some(), "defina RENANMEET_DATA_DIR com uma pasta de teste");
     std::fs::create_dir_all(data_dir())?;
     let mut db = Db::open(&db_path())?;
     for i in 0..150 {

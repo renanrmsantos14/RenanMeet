@@ -6,6 +6,7 @@
 mod bench;
 mod player;
 mod sys;
+mod trace;
 mod tray;
 
 use std::cell::RefCell;
@@ -113,6 +114,8 @@ enum Msg {
     AudioReady { conv: Arc<player::Conversion>, res: Result<(), String> },
     /// a conversão falhou depois de já liberar o play
     AudioFailed { conv: Arc<player::Conversion>, error: String },
+    /// "abrir com o sistema" lido fora da thread da interface (no Windows é um `reg query`)
+    Autostart(bool),
 }
 
 struct Active {
@@ -574,14 +577,22 @@ impl Ctx {
 
     fn settings_view(&mut self) {
         let ui = self.ui();
+        let t = Instant::now();
         let key = secrets::groq_key();
+        trace::step("leu a chave no cofre", t);
         ui.set_has_key(matches!(key, Ok(Some(_))));
         ui.set_key_state(match key {
             Ok(Some(k)) => format!("Chave salva: {}.", secrets::mask(&k)),
             Ok(None) => "Nenhuma chave salva ainda.".into(),
             Err(e) => format!("Cofre indisponível: {e}"),
         }.into());
-        ui.set_cfg_autostart(sys::autostart_enabled());
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let t = Instant::now();
+            let on = sys::autostart_enabled();
+            trace::step("leu abrir com o sistema (fora da interface)", t);
+            let _ = tx.send(Msg::Autostart(on));
+        });
         ui.set_cfg_hotkey(match &self.tray {
             Some(t) if t.hotkey_ok => format!("Atalho global: {} (começa ou para a gravação). Fechar a janela mantém o app na bandeja.", tray::HOTKEY_TEXT),
             Some(_) => "Atalho global indisponível neste sistema. Fechar a janela mantém o app na bandeja.".into(),
@@ -746,6 +757,7 @@ impl Ctx {
                         self.toast(&format!("O áudio foi convertido só em parte: {error}"));
                     }
                 }
+                Msg::Autostart(on) => ui.set_cfg_autostart(on),
                 Msg::Enrolled(r) => {
                     ui.set_enroll_state(match r {
                         Ok(()) => "Voz salva como “Minha voz”. Renomeie abaixo.".into(),
@@ -852,10 +864,13 @@ fn strings(v: &[String]) -> ModelRc<SharedString> {
 
 fn build_ctx(ui: &App, tray: Option<tray::Tray>) -> Result<Rc<RefCell<Ctx>>> {
     let (tx, rx) = channel();
+    let t = Instant::now();
+    let (db, voices) = (Db::open(&db_path())?, VoiceStore::open(&db_path())?);
+    trace::step("abriu o banco", t);
     let ctx = Rc::new(RefCell::new(Ctx {
         ui: ui.as_weak(),
-        db: Db::open(&db_path())?,
-        voices: VoiceStore::open(&db_path())?,
+        db,
+        voices,
         rec: None,
         enroll: None,
         player: player::Player::new(),
@@ -898,7 +913,9 @@ fn build_ctx(ui: &App, tray: Option<tray::Tray>) -> Result<Rc<RefCell<Ctx>>> {
         }
         let dark = c.db.setting("dark")?.as_deref() != Some("0");
         set_dark(ui, dark);
+        let t = Instant::now();
         c.refresh_list();
+        trace::step("carregou a lista de reuniões", t);
         c.settings_view();
     }
     Ok(ctx)
@@ -909,6 +926,9 @@ fn wire(ui: &App, ctx: &Rc<RefCell<Ctx>>) {
         ($setter:ident, |$c:ident $(, $a:ident)*| $body:expr) => {{
             let ctx = ctx.clone();
             ui.$setter(move |$($a),*| {
+                if trace::on() {
+                    trace::mark(concat!("ação da interface: ", stringify!($setter)));
+                }
                 #[allow(unused_mut)]
                 let mut $c = ctx.borrow_mut();
                 $body
@@ -1078,6 +1098,7 @@ fn wire(ui: &App, ctx: &Rc<RefCell<Ctx>>) {
 
 fn run_ui() -> Result<()> {
     std::fs::create_dir_all(data_dir())?;
+    trace::start();
     // instância única: um segundo app resetaria as reuniões em processamento do primeiro
     let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(data_dir().join("app.lock"))?;
     if lock.try_lock().is_err() {
@@ -1091,15 +1112,37 @@ fn run_ui() -> Result<()> {
             let _ = std::fs::remove_file(f.path());
         }
     }
+    trace::mark("trava de instância e limpeza ok");
+    let t = Instant::now();
     let ui = App::new()?;
-    let ctx = build_ctx(&ui, tray::Tray::new())?;
+    trace::step("criou a interface", t);
+    let t = Instant::now();
+    let tray = tray::Tray::new();
+    trace::step("criou bandeja e atalho global", t);
+    let ctx = build_ctx(&ui, tray)?;
 
     wire(&ui, &ctx);
 
     let timer = slint::Timer::default();
     {
         let ctx = ctx.clone();
-        timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || ctx.borrow_mut().poll());
+        let mut last: Option<Instant> = None;
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
+            let t = Instant::now();
+            if trace::on() {
+                match last {
+                    None => trace::mark("laço de eventos rodando (1ª volta do timer)"),
+                    // a volta devia vir a cada 250 ms: atraso grande = a thread da interface ficou ocupada
+                    Some(l) if l.elapsed() > Duration::from_millis(400) => trace::mark(format_args!("timer atrasado: {:.0} ms desde a volta anterior", l.elapsed().as_secs_f64() * 1000.0)),
+                    _ => {}
+                }
+            }
+            last = Some(t);
+            ctx.borrow_mut().poll();
+            if trace::on() && t.elapsed() > Duration::from_millis(50) {
+                trace::step("volta lenta do timer", t);
+            }
+        });
     }
     // com bandeja, fechar a janela só a esconde (a gravação continua); sem bandeja, encerra
     let has_tray = ctx.borrow().tray.is_some();
@@ -1110,7 +1153,9 @@ fn run_ui() -> Result<()> {
         slint::CloseRequestResponse::HideWindow
     });
     if !(has_tray && std::env::args().any(|a| a == "--minimizado")) {
+        let t = Instant::now();
         ui.show()?;
+        trace::step("mostrou a janela", t);
     }
     if has_tray && !ctx.borrow().tray.as_ref().map(|t| t.hotkey_ok).unwrap_or(false) {
         ctx.borrow_mut().toast("Atalho global indisponível neste sistema; use a bandeja.");
