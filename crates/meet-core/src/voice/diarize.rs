@@ -54,6 +54,9 @@ pub fn run(paths: &SherpaPaths, wav: &Path, opt: DiarizeOptions) -> Result<Vec<S
         dirs.extend(std::env::split_paths(&old));
         cmd.env("PATH", std::env::join_paths(dirs)?);
     }
+    // Sem isso o Windows abre um terminal preto a cada transcrição.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // CREATE_NO_WINDOW
     let out = cmd.output().context("falha ao executar a diarização")?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
