@@ -2,7 +2,7 @@
 
 - Nível: 2 (mexe em Groq, transcrição, reagrupamento de vozes e captura do Windows; não cabe numa tarefa só)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 2 (Groq com tempo por palavra) · sozinho
+- Próximo passo: tarefa 4 (trecho curto mantém o falante do Sherpa) · sozinho
 - Branch e PR: `t3/auditar-transcricao-falantes-reuniao` · ainda não
 - Protótipo: sem protótipo (não muda tela)
 - Go: 01/12/2026 21:10 por Renan (clique no card do Go)
@@ -31,13 +31,14 @@ O áudio e o texto da reunião não entram no repo. Só os números:
 | 01/12/2026 | Renan grava dois testes de 30 s com texto conhecido (antes e depois do modo bruto) | Erro de palavras medido e prova da captura no notebook | Renan |
 | 01/12/2026 | CI de PR no mesmo PR da feature | Hoje só existe o release manual | Renan |
 | 01/12/2026 | Não cortar o silêncio antes de enviar; corrigir depois com a separação de vozes | Mesmo com tempo por palavra o Whisper estica a 1ª palavra sobre o silêncio (36,4–46,8 s); cortar o áudio arrisca perder fala baixa | Claude, confirmado pelo Renan no Go |
+| 01/12/2026 | A pausa entre palavras só separa a frase quando os dois lados são de falantes diferentes | Na reunião real a pausa de 0,8 s partia "Bom dia" em duas linhas e deixava a 1ª palavra solta no silêncio | Claude |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
 | 1 | CI de PR: `.github/workflows/ci.yml` (testes do `meet-core` no Linux, build do app no Windows com o `.exe` como artefato). Sessão principal | — | 8: abrir PR → testes e build rodam | execução verde no PR | 4 | pendente |
-| 2 | Groq com tempo por palavra e `no_speech_prob`: `groq.rs`, `tools/testaudio/groq_mock.py`. Sonnet | — | 4: resposta sem `words` → funciona por trecho | `cargo test -p meet-core groq` (servidor local) | 4 | pendente |
-| 3 | Frases por falante, descarte de alucinação e palavra esticada: `transcribe.rs`, `pipeline.rs`. Sonnet | 2 | 1, 2 e 3 | testes unitários com os números do caso real (texto fictício) e a reunião real reprocessada numa cópia dos dados com o `meetcli` e a Groq real, comparada com o gabarito de tom | 4 | pendente |
+| 2 | Groq com tempo por palavra e `no_speech_prob`: `groq.rs`, `tools/testaudio/groq_mock.py`. Sonnet | — | 4: resposta sem `words` → funciona por trecho | `cargo test -p meet-core --release groq`: 7 passaram | 4 | passou |
+| 3 | Frases por falante, descarte de alucinação e palavra esticada: `transcribe.rs`, `pipeline.rs`. Sonnet | 2 | 1, 2 e 3 | testes unitários com os números do caso real (texto fictício) e a reunião real reprocessada numa cópia dos dados com o `meetcli` e a Groq real, comparada com o gabarito de tom. `cargo test ... transcribe`: 14 passaram. Reunião real na cópia: sem a linha inventada em 0–1 s, 1ª linha em 46,30 s (fala real 46,27 s), 13 linhas; 2 ainda no falante errado por causa do reagrupamento (tarefa 4) | 4 | passou |
 | 4 | Trecho curto mantém o falante do Sherpa; medir o limite do trecho curto (0,8 / 1,0 / 1,2 s): `voice/refine.rs`. Sonnet | — | 5 e 7 | teste unitário; `meetcli diarize` no áudio real (hoje 2,3 s de 19,8 s trocados); DER sintético no desktop Linux (`verificar-diarizacao`) | 4 | pendente |
 | 5 | Captura do microfone padrão em modo bruto (WASAPI), com volta para a captura atual: `audio/capture_win.rs`, `Cargo.toml`. Opus | 1 | 6 | build do Windows no CI; duas gravações do Renan lendo o mesmo texto (release atual e artefato do PR): espectro e erro de palavras na Groq | 5 | pendente |
 | 6 | Revisão do diff contra a spec, `qualidade-antes-do-pr`, `verificacao-manter`, PR | 1–5 | todos | tabela preenchida e CI verde | — | pendente |

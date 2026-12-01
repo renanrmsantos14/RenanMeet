@@ -2,7 +2,7 @@
 """Groq falsa para o teste ponta a ponta, sem rede e sem chave.
 
 Uso: groq_mock.py <verdade.json> [porta]
-O STT devolve os trechos da verdade (início/fim reais, texto "[Falante] frase N"); o chat devolve uma
+O STT devolve os trechos da verdade (início/fim reais, texto "[Falante] frase N." e `words` coerentes); o chat devolve uma
 ata fixa (ou a de `GROQ_MOCK_ATA=<arquivo.json>`, para a reunião fictícia de `seed_lacunas`). Escreve a porta em stdout e fica no ar até ser morta. Só aceita um áudio de um bloco (< 10 min).
 """
 import json, os, sys
@@ -27,8 +27,16 @@ class H(BaseHTTPRequestHandler):
         if not self.headers.get("Authorization", "").startswith("Bearer "):
             return self._send({"error": "sem chave"}, 401)
         if self.path.endswith("/audio/transcriptions"):
-            segs = [{"start": t["start"], "end": t["end"], "text": f" [{t['speaker']}] frase {i}"} for i, t in enumerate(truth)]
-            return self._send({"segments": segs})
+            # texto termina em ponto e as palavras ficam distribuídas dentro do tempo do trecho,
+            # como na Groq com timestamp_granularities word+segment
+            segs, words = [], []
+            for i, t in enumerate(truth):
+                text = f" [{t['speaker']}] frase {i}."
+                segs.append({"start": t["start"], "end": t["end"], "text": text, "no_speech_prob": 0.0})
+                ws = text.split()
+                passo = min((t["end"] - t["start"]) / len(ws), 0.3)  # colado, sem pausa que quebre a frase
+                words += [{"word": w, "start": t["start"] + k * passo, "end": t["start"] + (k + 1) * passo} for k, w in enumerate(ws)]
+            return self._send({"segments": segs, "words": words})
         if self.path.endswith("/chat/completions"):
             return self._send({"choices": [{"message": {"content": json.dumps(ATA, ensure_ascii=False)}}]})
         self._send({"error": "rota"}, 404)

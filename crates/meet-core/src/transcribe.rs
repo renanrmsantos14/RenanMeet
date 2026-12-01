@@ -4,14 +4,20 @@ use anyhow::Result;
 
 use crate::audio::decode::{write_opus_mono_16k, PROC_RATE};
 use crate::db::Segment;
-use crate::groq::{Groq, SttSegment};
-use crate::voice::diarize::{assign_clusters, Span};
+use crate::groq::{Groq, SttSegment, SttWord};
+use crate::voice::diarize::Span;
 
 /// Um bloco de ≤10 min em Opus mono 32 kb/s fica em ~2,4 MB, bem abaixo do limite de 25 MB da Groq.
 pub const CHUNK_SECS: f64 = 600.0;
 /// O corte procura o trecho mais silencioso nos últimos segundos do bloco, para não partir uma palavra.
 const CUT_SEARCH_SECS: f64 = 30.0;
 pub const OPUS_BITRATE: i32 = 32_000;
+/// Pausa entre palavras que abre nova frase (medição de 01/12/2026).
+const PAUSE_SECS: f64 = 0.8;
+/// Palavra mais longa que isso é esticada pelo Whisper sobre o silêncio; o início é puxado (medição de 01/12/2026).
+const MAX_WORD_SECS: f64 = 1.0;
+/// `no_speech` a partir daqui, sem voz por perto, é alucinação (medição de 01/12/2026).
+const NO_SPEECH_DROP: f64 = 0.5;
 
 /// Intervalos `[ini, fim)` em amostras. Cada bloco termina no ponto mais quieto da janela final.
 pub fn chunk_ranges(pcm: &[f32], chunk_secs: f64, search_secs: f64) -> Vec<(usize, usize)> {
@@ -67,13 +73,22 @@ pub fn transcribe(groq: &Groq, pcm: &[f32], language: &str, mut on_progress: imp
         let offset = a as f64 / PROC_RATE as f64;
         let audio = encode_opus(&pcm[a..b])?;
         for mut s in groq.transcribe(&audio, "bloco.opus", language, None)? {
-            s.start += offset;
-            s.end += offset;
+            shift(&mut s, offset);
             all.push(s);
         }
     }
     on_progress(ranges.len(), ranges.len());
     Ok(dedupe_hallucinations(all))
+}
+
+/// Soma o início do bloco ao trecho e às palavras dele.
+fn shift(s: &mut SttSegment, offset: f64) {
+    s.start += offset;
+    s.end += offset;
+    for w in &mut s.words {
+        w.start += offset;
+        w.end += offset;
+    }
 }
 
 /// O Whisper repete a mesma frase quando o áudio é silêncio ou ruído: descarta repetições seguidas (≥3).
@@ -94,35 +109,195 @@ fn dedupe_hallucinations(segs: Vec<SttSegment>) -> Vec<SttSegment> {
     out
 }
 
-/// Cola o falante em cada trecho do Whisper pela maior sobreposição de tempo. Trecho sem
-/// sobreposição suficiente herda o falante do trecho de voz mais próximo (até `NEAR_SECS`).
-pub fn attribute(segs: &[SttSegment], voice: &[Span]) -> Vec<Segment> {
-    const MIN_OVERLAP: f64 = 0.2;
+/// Frase: unidade que recebe um falante só. `parts` são os tempos das palavras (ou o do trecho
+/// inteiro, quando a resposta não trouxe palavras). `pause_after`: terminou numa pausa, não em pontuação.
+struct Phrase {
+    start: f64,
+    end: f64,
+    text: String,
+    no_speech: f64,
+    parts: Vec<(f64, f64)>,
+    pause_after: bool,
+}
+
+/// Tempo da palavra para a votação: o Whisper estica palavras sobre o silêncio; conta só o fim dela.
+fn word_span(w: &SttWord) -> (f64, f64) {
+    (w.start.max(w.end - MAX_WORD_SECS), w.end)
+}
+
+/// Quebra o trecho em frases: depois de palavra com `.?!…` no fim ou de pausa ≥ `PAUSE_SECS`.
+fn phrases(s: &SttSegment) -> Vec<Phrase> {
+    if s.words.is_empty() {
+        return vec![Phrase { start: s.start, end: s.end, text: s.text.clone(), no_speech: s.no_speech, parts: vec![(s.start, s.end)], pause_after: false }];
+    }
+    let mut out = Vec::new();
+    let mut cur: Option<Phrase> = None;
+    for (i, w) in s.words.iter().enumerate() {
+        let (start, end) = word_span(w);
+        let p = cur.get_or_insert_with(|| Phrase { start, end, text: String::new(), no_speech: s.no_speech, parts: Vec::new(), pause_after: false });
+        if !p.text.is_empty() {
+            p.text.push(' ');
+        }
+        p.text.push_str(&w.text);
+        p.end = end;
+        p.parts.push((start, end));
+        let pause = s.words.get(i + 1).is_some_and(|n| word_span(n).0 - end >= PAUSE_SECS);
+        if w.text.ends_with(['.', '?', '!', '…']) {
+            out.extend(cur.take());
+        } else if pause {
+            p.pause_after = true;
+            out.extend(cur.take());
+        }
+    }
+    out.extend(cur);
+    out
+}
+
+/// Falante da frase: o cluster com a maior soma de sobreposição das palavras com os trechos de voz;
+/// sem sobreposição, o trecho de voz mais próximo (até `NEAR_SECS`).
+fn speaker(p: &Phrase, voice: &[Span]) -> Option<i64> {
     const NEAR_SECS: f64 = 1.5;
-    let ranges: Vec<(f64, f64)> = segs.iter().map(|s| (s.start, s.end)).collect();
-    let direct = assign_clusters(&ranges, voice, MIN_OVERLAP);
-    segs.iter()
-        .zip(direct)
-        .map(|(s, c)| {
-            let cluster = c.or_else(|| {
-                voice
-                    .iter()
-                    .map(|v| ((v.start - s.end).max(s.start - v.end).max(0.0), v.cluster))
-                    .filter(|(d, _)| *d <= NEAR_SECS)
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-                    .map(|(_, c)| c)
-            });
-            Segment { start: s.start, end: s.end, text: s.text.clone(), cluster }
-        })
-        .collect()
+    let mut sums: Vec<(i64, f64)> = Vec::new();
+    for &(ws, we) in &p.parts {
+        for v in voice {
+            let ov = we.min(v.end) - ws.max(v.start);
+            if ov > 0.0 {
+                match sums.iter_mut().find(|(c, _)| *c == v.cluster) {
+                    Some(e) => e.1 += ov,
+                    None => sums.push((v.cluster, ov)),
+                }
+            }
+        }
+    }
+    sums.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|&(c, _)| c).or_else(|| {
+        voice
+            .iter()
+            .map(|v| ((v.start - p.end).max(p.start - v.end).max(0.0), v.cluster))
+            .filter(|(d, _)| *d <= NEAR_SECS)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, c)| c)
+    })
+}
+
+/// Cola o falante em cada frase. A pausa só separa quando os dois lados são de pessoas diferentes:
+/// senão é a mesma frase (o lado sem voz não conta no tempo). Frase sem falante e com `no_speech` ≥
+/// `NO_SPEECH_DROP` é alucinação do Whisper e é descartada.
+pub fn attribute(segs: &[SttSegment], voice: &[Span]) -> Vec<Segment> {
+    // (linha, no_speech, terminou em pausa: pode se juntar com a seguinte)
+    let mut out: Vec<(Segment, f64, bool)> = Vec::new();
+    for p in segs.iter().flat_map(phrases) {
+        let cluster = speaker(&p, voice);
+        match out.last_mut() {
+            Some((prev, _, open)) if *open && (prev.cluster == cluster || prev.cluster.is_none() || cluster.is_none()) => {
+                if prev.cluster.is_none() && cluster.is_some() {
+                    prev.start = p.start;
+                }
+                if cluster.is_some() || prev.cluster.is_none() {
+                    prev.end = p.end;
+                }
+                prev.text.push(' ');
+                prev.text.push_str(&p.text);
+                prev.cluster = prev.cluster.or(cluster);
+                *open = p.pause_after;
+            }
+            _ => out.push((Segment { start: p.start, end: p.end, text: p.text, cluster }, p.no_speech, p.pause_after)),
+        }
+    }
+    out.into_iter().filter(|(s, no_speech, _)| s.cluster.is_some() || *no_speech < NO_SPEECH_DROP).map(|(s, ..)| s).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::groq::SttWord;
 
     fn stt(start: f64, end: f64, text: &str) -> SttSegment {
-        SttSegment { start, end, text: text.into() }
+        SttSegment { start, end, text: text.into(), no_speech: 0.0, words: vec![] }
+    }
+
+    fn com_palavras(mut s: SttSegment, no_speech: f64, w: &[(&str, f64, f64)]) -> SttSegment {
+        s.no_speech = no_speech;
+        s.words = w.iter().map(|&(t, a, b)| SttWord { start: a, end: b, text: t.into() }).collect();
+        s
+    }
+
+    fn sp(start: f64, end: f64, cluster: i64) -> Span {
+        Span { start, end, cluster }
+    }
+
+    fn textos(r: &[Segment]) -> Vec<(&str, Option<i64>)> {
+        r.iter().map(|s| (s.text.as_str(), s.cluster)).collect()
+    }
+
+    #[test]
+    fn frases_curtas_de_duas_pessoas_no_mesmo_trecho() {
+        let s = com_palavras(stt(10.0, 15.0, "Tudo certo. Fechado então."), 0.0, &[("Tudo", 10.0, 10.5), ("certo.", 10.5, 11.0), ("Fechado", 12.0, 12.6), ("então.", 12.6, 13.2)]);
+        let r = attribute(&[s], &[sp(10.0, 11.2, 0), sp(11.8, 13.5, 1)]);
+        assert_eq!(textos(&r), vec![("Tudo certo.", Some(0)), ("Fechado então.", Some(1))]);
+    }
+
+    #[test]
+    fn silencio_com_no_speech_alto_some() {
+        let s = com_palavras(stt(0.0, 1.0, "Obrigado."), 0.86, &[("Obrigado.", 0.0, 1.0)]);
+        assert!(attribute(&[s], &[sp(46.0, 50.0, 0)]).is_empty());
+    }
+
+    #[test]
+    fn inicio_esticado_sobre_o_silencio_e_puxado() {
+        let s = com_palavras(stt(30.0, 47.18, "Boa tarde."), 0.1, &[("Boa", 36.4, 46.8), ("tarde.", 46.8, 47.3)]);
+        let r = attribute(&[s], &[sp(46.27, 47.89, 0)]);
+        assert_eq!(r.len(), 1);
+        assert!(r[0].start >= 45.7, "início {}", r[0].start);
+        assert_eq!((r[0].text.as_str(), r[0].cluster), ("Boa tarde.", Some(0)));
+    }
+
+    #[test]
+    fn frase_longe_de_voz_com_no_speech_baixo_fica_sem_falante() {
+        let s = com_palavras(stt(30.0, 31.0, "Oi."), 0.1, &[("Oi.", 30.0, 31.0)]);
+        assert_eq!(textos(&attribute(&[s], &[sp(0.0, 5.0, 0)])), vec![("Oi.", None)]);
+    }
+
+    #[test]
+    fn frase_inteira_vai_para_o_falante_da_maioria() {
+        let w: Vec<(String, f64, f64)> = (0..11).map(|i| (format!("p{i}"), i as f64 * 0.4, i as f64 * 0.4 + 0.4)).collect();
+        let w: Vec<(&str, f64, f64)> = w.iter().map(|(t, a, b)| (t.as_str(), *a, *b)).collect();
+        let s = com_palavras(stt(0.0, 4.4, "..."), 0.0, &w);
+        // palavras 9 e 10 (3,6–4,4 s) caem no outro falante
+        let r = attribute(&[s], &[sp(0.0, 3.6, 0), sp(3.6, 4.4, 1)]);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].cluster, Some(0));
+        assert_eq!(r[0].text.split(' ').count(), 11);
+    }
+
+    #[test]
+    fn pausa_sem_pontuacao_so_separa_falantes_diferentes() {
+        let w = [("um", 0.0, 0.4), ("dois", 0.4, 0.8), ("tres", 1.7, 2.0), ("quatro", 2.0, 2.4)];
+        let s = com_palavras(stt(0.0, 5.0, "um dois tres quatro"), 0.0, &w);
+        assert_eq!(textos(&attribute(&[s.clone()], &[sp(0.0, 1.0, 0), sp(1.5, 3.0, 1)])), vec![("um dois", Some(0)), ("tres quatro", Some(1))]);
+        // mesma pessoa dos dois lados da pausa: continua uma linha só
+        assert_eq!(textos(&attribute(&[s], &[sp(0.0, 3.0, 0)])), vec![("um dois tres quatro", Some(0))]);
+    }
+
+    #[test]
+    fn palavra_solta_no_silencio_volta_para_a_frase() {
+        // o Whisper pôs a 1ª palavra segundos antes da fala: a linha começa onde há voz
+        let s = com_palavras(stt(30.0, 47.18, "Boa tarde."), 0.3, &[("Boa", 36.4, 42.5), ("tarde.", 46.3, 47.3)]);
+        let r = attribute(&[s], &[sp(46.27, 47.35, 0)]);
+        assert_eq!(textos(&r), vec![("Boa tarde.", Some(0))]);
+        assert_eq!((r[0].start, r[0].end), (46.3, 47.3));
+    }
+
+    #[test]
+    fn palavra_curta_dentro_de_um_span_recebe_o_falante() {
+        let s = com_palavras(stt(5.0, 5.1, "Sim."), 0.0, &[("Sim.", 5.0, 5.1)]);
+        assert_eq!(textos(&attribute(&[s], &[sp(4.0, 6.0, 2)])), vec![("Sim.", Some(2))]);
+    }
+
+    #[test]
+    fn deslocamento_do_bloco_vale_para_as_palavras() {
+        let mut s = com_palavras(stt(1.0, 3.0, "Oi."), 0.0, &[("Oi.", 1.0, 2.0)]);
+        shift(&mut s, 600.0);
+        assert_eq!((s.start, s.end, s.words[0].start, s.words[0].end), (601.0, 603.0, 601.0, 602.0));
     }
 
     #[test]

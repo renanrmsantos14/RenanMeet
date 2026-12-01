@@ -82,23 +82,6 @@ pub fn parse_output(text: &str) -> Vec<Span> {
     spans
 }
 
-/// Para cada trecho `(ini, fim)` da transcrição, o cluster de maior sobreposição (mín. `min_overlap` s).
-pub fn assign_clusters(transcript: &[(f64, f64)], voice: &[Span], min_overlap: f64) -> Vec<Option<i64>> {
-    transcript
-        .iter()
-        .map(|&(ts, te)| {
-            let mut best: Option<(i64, f64)> = None;
-            for v in voice {
-                let ov = (te.min(v.end) - ts.max(v.start)).max(0.0);
-                if ov > 0.0 && best.map_or(true, |(_, b)| ov > b) {
-                    best = Some((v.cluster, ov));
-                }
-            }
-            best.filter(|&(_, ov)| ov >= min_overlap).map(|(c, _)| c)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,11 +92,5 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(s[1].cluster, 1);
         assert!((s[1].start - 2.765).abs() < 1e-9);
-    }
-
-    #[test]
-    fn atribui_por_sobreposicao() {
-        let v = vec![Span { start: 0.0, end: 5.0, cluster: 0 }, Span { start: 4.5, end: 10.0, cluster: 1 }];
-        assert_eq!(assign_clusters(&[(0.0, 4.0), (4.0, 9.0), (20.0, 21.0)], &v, 0.2), vec![Some(0), Some(1), None]);
     }
 }
