@@ -4,7 +4,6 @@
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -97,8 +96,8 @@ impl Conversion {
 }
 
 struct Running {
-    child: Child,
-    /// mesmo descritor entregue ao `paplay` (posição compartilhada): diz até onde ele leu
+    child: Sink,
+    /// mesmo descritor entregue à saída de som (posição compartilhada): diz até onde ela leu
     file: File,
     from_byte: u64,
 }
@@ -157,20 +156,17 @@ impl Player {
         (self.offset + run).min(self.duration())
     }
 
-    /// Chamado periodicamente: percebe o fim do `paplay` e começa a tocar o que estava esperando a conversão.
+    /// Chamado periodicamente: percebe o fim da saída de som e começa a tocar o que estava esperando a conversão.
     pub fn pump(&mut self) -> Result<()> {
         if let Some(r) = self.child.as_mut() {
-            let status = match r.child.try_wait() {
-                Ok(None) => return Ok(()),
-                s => s.ok().flatten(),
-            };
+            let Some(ok) = r.child.finished() else { return Ok(()) };
             let (read, from) = (r.file.stream_position().unwrap_or(0) & !1, r.from_byte);
             self.child = None;
             let Some(c) = &self.conv else { return Ok(()) };
-            if !status.is_some_and(|s| s.success()) {
-                // falhou (sem servidor de som, paplay caiu): para onde estava e avisa, em vez de pular ao fim
+            if !ok {
+                // falhou (sem servidor de som, saída caiu): para onde estava e avisa, em vez de pular ao fim
                 self.offset = read.max(from) as f64 / BYTES_PER_SEC as f64;
-                bail!("o áudio parou: o paplay terminou com erro");
+                bail!("o áudio parou: a saída de som terminou com erro");
             }
             let more = !c.done() || read < c.bytes();
             if read > from && more {
@@ -196,7 +192,7 @@ impl Player {
             let from_byte = (self.offset * BYTES_PER_SEC as f64).round() as u64 & !1;
             let mut file = File::open(&c.raw)?;
             file.seek(SeekFrom::Start(from_byte))?;
-            let child = spawn_player(file.try_clone()?)?;
+            let child = Sink::spawn(file.try_clone()?)?;
             self.child = Some(Running { child, file, from_byte });
             self.started = Instant::now();
         }
@@ -232,8 +228,7 @@ impl Player {
     fn stop(&mut self) {
         self.waiting = false;
         if let Some(mut r) = self.child.take() {
-            let _ = r.child.kill();
-            let _ = r.child.wait();
+            r.child.stop();
         }
     }
 }
@@ -244,20 +239,240 @@ impl Drop for Player {
     }
 }
 
+/// Linux: o `paplay` lê o PCM cru direto do arquivo.
 #[cfg(target_os = "linux")]
-fn spawn_player(f: File) -> Result<Child> {
-    Command::new("paplay")
-        .args(["--raw", "--rate=16000", "--channels=1", "--format=s16le"])
-        .stdin(Stdio::from(f))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("tocar o áudio (paplay não encontrado)")
+struct Sink(std::process::Child);
+
+#[cfg(target_os = "linux")]
+impl Sink {
+    fn spawn(f: File) -> Result<Self> {
+        use std::process::{Command, Stdio};
+        Command::new("paplay")
+            .args(["--raw", "--rate=16000", "--channels=1", "--format=s16le"])
+            .stdin(Stdio::from(f))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(Sink)
+            .context("tocar o áudio (paplay não encontrado)")
+    }
+
+    /// `None` enquanto toca; `Some(ok)` quando terminou.
+    fn finished(&mut self) -> Option<bool> {
+        match self.0.try_wait() {
+            Ok(None) => None,
+            Ok(Some(s)) => Some(s.success()),
+            Err(_) => Some(false),
+        }
+    }
+
+    fn stop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
-#[cfg(not(target_os = "linux"))]
-fn spawn_player(_f: File) -> Result<Child> {
-    Err(anyhow!("reprodução ainda não implementada neste sistema"))
+/// Windows: saída padrão via WASAPI (cpal). Lê o arquivo até o fim do que existe, como o `paplay`.
+#[cfg(windows)]
+struct Sink {
+    state: Arc<std::sync::atomic::AtomicU8>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+const PLAYING: u8 = 0;
+#[cfg(windows)]
+const ENDED: u8 = 1;
+#[cfg(windows)]
+const FAILED: u8 = 2;
+#[cfg(windows)]
+const STOPPED: u8 = 3;
+
+#[cfg(windows)]
+impl Sink {
+    fn spawn(f: File) -> Result<Self> {
+        use std::sync::atomic::AtomicU8;
+        let state = Arc::new(AtomicU8::new(PLAYING));
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let st = state.clone();
+        // `cpal::Stream` não é Send: nasce e morre nesta thread
+        let thread = std::thread::spawn(move || {
+            let stream = match win_out::open(f, st.clone()) {
+                Ok(s) => {
+                    let _ = tx.send(Ok(()));
+                    s
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+            };
+            while st.load(Ordering::SeqCst) == PLAYING {
+                std::thread::park_timeout(std::time::Duration::from_millis(50));
+            }
+            drop(stream);
+        });
+        rx.recv().map_err(|_| anyhow!("tocar o áudio: a saída de som não abriu"))??;
+        Ok(Sink { state, thread: Some(thread) })
+    }
+
+    fn finished(&mut self) -> Option<bool> {
+        match self.state.load(Ordering::SeqCst) {
+            PLAYING => None,
+            s => {
+                self.join();
+                Some(s == ENDED)
+            }
+        }
+    }
+
+    fn stop(&mut self) {
+        let _ = self.state.compare_exchange(PLAYING, STOPPED, Ordering::SeqCst, Ordering::SeqCst);
+        self.join();
+    }
+
+    fn join(&mut self) {
+        if let Some(t) = self.thread.take() {
+            t.thread().unpark();
+            let _ = t.join();
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win_out {
+    use super::{ENDED, FAILED, PLAYING, PROC_RATE};
+    use anyhow::{anyhow, Context, Result};
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::{SampleFormat, Stream};
+    use std::fs::File;
+    use std::io::Read;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::Arc;
+
+    /// Lê o PCM cru de 16 kHz e entrega na taxa do dispositivo (interpolação linear: basta para voz).
+    struct Feed {
+        file: File,
+        buf: Vec<u8>,
+        src: Vec<f32>,
+        carry: Option<u8>,
+        idx: usize,
+        frac: f64,
+        step: f64,
+        eof: bool,
+    }
+
+    impl Feed {
+        fn refill(&mut self) {
+            self.src.drain(..self.idx.min(self.src.len()));
+            self.idx = 0;
+            let n = match self.file.read(&mut self.buf) {
+                Ok(0) | Err(_) => {
+                    self.eof = true;
+                    return;
+                }
+                Ok(n) => n,
+            };
+            let mut bytes: Vec<u8> = self.carry.take().into_iter().chain(self.buf[..n].iter().copied()).collect();
+            if bytes.len() % 2 == 1 {
+                self.carry = bytes.pop();
+            }
+            self.src.extend(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0));
+        }
+
+        fn next(&mut self) -> Option<f32> {
+            while self.idx + 1 >= self.src.len() && !self.eof {
+                self.refill();
+            }
+            let a = *self.src.get(self.idx)?;
+            let b = self.src.get(self.idx + 1).copied().unwrap_or(a);
+            let v = a + (b - a) * self.frac as f32;
+            self.frac += self.step;
+            while self.frac >= 1.0 {
+                self.frac -= 1.0;
+                self.idx += 1;
+            }
+            Some(v)
+        }
+
+        /// Preenche um bloco intercalado; ao acabar o arquivo completa com silêncio e avisa.
+        fn fill<T: Copy>(&mut self, out: &mut [T], channels: usize, conv: fn(f32) -> T, state: &AtomicU8) {
+            for frame in out.chunks_mut(channels) {
+                let v = match self.next() {
+                    Some(v) => v,
+                    None => {
+                        let _ = state.compare_exchange(PLAYING, ENDED, Ordering::SeqCst, Ordering::SeqCst);
+                        0.0
+                    }
+                };
+                frame.fill(conv(v));
+            }
+        }
+    }
+
+    pub(super) fn open(file: File, state: Arc<AtomicU8>) -> Result<Stream> {
+        let device = cpal::default_host()
+            .default_output_device()
+            .ok_or_else(|| anyhow!("nenhuma saída de som encontrada"))?;
+        let cfg = device.default_output_config().context("ler a saída de som")?;
+        let channels = cfg.channels() as usize;
+        let mut feed = Feed {
+            file,
+            buf: vec![0; 3200],
+            src: Vec::new(),
+            carry: None,
+            idx: 0,
+            frac: 0.0,
+            step: PROC_RATE as f64 / cfg.sample_rate().0 as f64,
+            eof: false,
+        };
+        let sc: cpal::StreamConfig = cfg.clone().into();
+        let err_state = state.clone();
+        let err_fn = move |e| {
+            eprintln!("erro na saída de som: {e}");
+            let _ = err_state.compare_exchange(PLAYING, FAILED, Ordering::SeqCst, Ordering::SeqCst);
+        };
+        let stream = match cfg.sample_format() {
+            SampleFormat::F32 => device.build_output_stream(
+                &sc,
+                move |d: &mut [f32], _| feed.fill(d, channels, |v| v, &state),
+                err_fn,
+                None,
+            ),
+            SampleFormat::I16 => device.build_output_stream(
+                &sc,
+                move |d: &mut [i16], _| feed.fill(d, channels, |v| (v.clamp(-1.0, 1.0) * 32767.0) as i16, &state),
+                err_fn,
+                None,
+            ),
+            SampleFormat::U16 => device.build_output_stream(
+                &sc,
+                move |d: &mut [u16], _| {
+                    feed.fill(d, channels, |v| ((v.clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16, &state)
+                },
+                err_fn,
+                None,
+            ),
+            other => return Err(anyhow!("formato da saída de som não suportado: {other:?}")),
+        }
+        .context("abrir a saída de som")?;
+        stream.play().context("tocar na saída de som")?;
+        Ok(stream)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+struct Sink;
+
+#[cfg(not(any(target_os = "linux", windows)))]
+impl Sink {
+    fn spawn(_f: File) -> Result<Self> {
+        Err(anyhow!("reprodução ainda não implementada neste sistema"))
+    }
+    fn finished(&mut self) -> Option<bool> {
+        Some(false)
+    }
+    fn stop(&mut self) {}
 }
 
 #[cfg(all(test, target_os = "linux"))]

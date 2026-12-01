@@ -2815,10 +2815,11 @@ dependencies = [
 
 [[package]]
 name = "meet-app"
-version = "0.0.1"
+version = "0.0.8"
 dependencies = [
  "anyhow",
  "arboard",
+ "cpal",
  "dirs",
  "global-hotkey",
  "ksni",
@@ -2831,7 +2832,7 @@ dependencies = [
 
 [[package]]
 name = "meet-core"
-version = "0.0.1"
+version = "0.0.8"
 dependencies = [
  "anyhow",
  "bzip2",

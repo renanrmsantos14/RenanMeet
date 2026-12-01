@@ -1,57 +1,49 @@
-# Testes e build a cada PR que mexe em código. O release continua manual (release.yml).
+# Confere cada PR que mexe no app: testes do núcleo e do app no Linux e compilação no Windows
+# (o Windows não compila nas máquinas de desenvolvimento; é aqui que o código só de Windows é provado).
+# Também roda na main depois do merge, só para deixar o cache quente: um PR restaura o cache da main.
 name: CI
 
 on:
   pull_request:
-    paths:
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/ci.yml"
+    paths: [crates/**, assets/**, Cargo.toml, Cargo.lock, .github/workflows/ci.yml]
+  push:
+    branches: [main]
+    paths: [crates/**, assets/**, Cargo.toml, Cargo.lock, .github/workflows/ci.yml]
 
 permissions:
   contents: read
 
-# um push novo no mesmo PR cancela a execução anterior
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # sem debuginfo: compila e linka mais rápido e o cache fica menor
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
 jobs:
   linux:
-    name: Testes (Linux)
-    # mesma imagem do release: o ubuntu-latest gera executável que pede glibc mais nova
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Dependências do Linux
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ubuntu-24.04
-      - name: Testes do núcleo
-        run: cargo test -p meet-core --release
-      - name: App compila
-        run: cargo check --release -p meet-app
+          key: ci-linux
+      # cargo test já compila tudo; um cargo check antes só repetiria o trabalho
+      - name: Testes do núcleo e do app
+        run: cargo test --locked -p meet-core -p meet-app
 
   windows:
-    name: Testes e build (Windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-latest
-      - name: Testes do núcleo
-        run: cargo test -p meet-core --release
-      - name: Build
-        run: cargo build --release -p meet-app
-      # para testar o PR no Windows sem publicar release
-      - uses: actions/upload-artifact@v4
-        with:
-          name: renanmeet-windows-pr
-          path: target/release/renanmeet.exe
-          if-no-files-found: error
-          retention-days: 7
+          key: ci-windows
+      - name: Compilar o app
+        run: cargo check --locked -p meet-app

@@ -1,6 +1,6 @@
 [package]
 name = "meet-app"
-version = "0.0.1"
+version = "0.0.8"
 edition = "2021"
 publish = false
 description = "RenanMeet: aplicativo de desktop (Slint)"
@@ -22,6 +22,7 @@ ksni = { version = "0.3", features = ["blocking"] }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.27", default-features = false }
+cpal = "0.15"
 
 [features]
 # medição da interface sem tela (`renanmeet bench`); fora do executável publicado

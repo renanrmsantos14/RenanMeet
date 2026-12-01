@@ -297,6 +297,7 @@ impl Ctx {
                 .collect::<Vec<_>>(),
         );
         self.active_line = None;
+        ui.set_active_line(-1);
         ui.set_lines(ModelRc::from(self.lines.clone()));
         ui.set_speakers(ModelRc::new(VecModel::from(
             speakers
@@ -826,6 +827,7 @@ impl Ctx {
                     }
                 }
                 self.active_line = idx;
+                ui.set_active_line(idx.map_or(-1, |i| i as i32));
             }
         }
     }
