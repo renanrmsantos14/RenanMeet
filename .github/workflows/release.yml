@@ -1,12 +1,18 @@
-# Publica um release do RenanMeet. Só roda quando alguém dispara à mão (Actions → Release → Run workflow):
-# nada de PR nem push. Pré-requisito: o secret MINISIGN_SECRET_KEY (conteúdo de release.key).
+# Publica um release do RenanMeet sozinho a cada merge na main que mexe no app (crates, assets, Cargo).
+# Docs, ferramentas e CI não disparam. O job versao sobe o PATCH (maior entre a última tag e o Cargo.toml, +1),
+# grava "chore(release): versão X [skip ci]" na main e os demais compilam e publicam a partir desse commit.
+# À mão (Actions → Release → Run workflow, na main) força um release, com versão opcional.
+# Pré-requisito: o secret MINISIGN_SECRET_KEY (conteúdo de release.key).
 name: Release
 
 on:
+  push:
+    branches: [main]
+    paths: [crates/**, assets/**, Cargo.toml, Cargo.lock]
   workflow_dispatch:
     inputs:
       versao:
-        description: "Versão (ex.: 0.0.4). Vazio = último release + 1 no PATCH"
+        description: "Versão (ex.: 0.0.9). Vazio = último release + 1 no PATCH"
         required: false
         default: ""
 
@@ -14,30 +20,53 @@ permissions:
   contents: read
 
 # duas execuções ao mesmo tempo calculariam a mesma versão
-concurrency: release
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   versao:
     # só a main publica: uma branch poderia alterar o assinador e ler o secret
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       versao: ${{ steps.v.outputs.versao }}
+      sha: ${{ steps.v.outputs.sha }}
     steps:
-      - id: v
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Subir a versão e gravar na main
+        id: v
         env:
-          GH_TOKEN: ${{ github.token }}
           PEDIDA: ${{ inputs.versao }}
         run: |
-          if [ -n "$PEDIDA" ]; then
+          set -euo pipefail
+          ultima=$(git tag -l 'v*' --sort=-v:refname | head -n1)
+          ultima="${ultima#v}"; ultima="${ultima:-0.0.0}"
+          cargo=$(python3 tools/versao.py)
+          if [ -n "${PEDIDA:-}" ]; then
             v="$PEDIDA"
           else
-            ultimo=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || echo v0.0.0)
-            ultimo="${ultimo#v}"
-            v="${ultimo%.*}.$(( ${ultimo##*.} + 1 ))"
+            base=$(printf '%s\n%s\n' "$ultima" "$cargo" | sort -V | tail -1)
+            v="${base%.*}.$(( ${base##*.} + 1 ))"
           fi
-          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "versão inválida: $v"; exit 1; }
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::versão inválida: $v"; exit 1; }
+          # o atualizador entra em laço se a versão embutida não for maior que a última tag
+          [ "$(printf '%s\n%s\n' "$v" "$ultima" | sort -V | tail -1)" = "$v" ] && [ "$v" != "$ultima" ] \
+            || { echo "::error::a versão $v não é maior que a última tag v$ultima"; exit 1; }
+          python3 tools/versao.py "$v"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "chore(release): versão $v [skip ci]"
+          # o push com o token do Actions não dispara outro workflow (sem laço)
+          git pull -q --rebase origin main
+          git push -q origin HEAD:main
           echo "versao=$v" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: versao
@@ -55,6 +84,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.versao.outputs.sha }}
       - name: Dependências do Linux
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
@@ -63,9 +94,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.os }}
-      - name: Versão
-        shell: bash
-        run: python tools/versao.py "${{ needs.versao.outputs.versao }}"
       - name: Testes do núcleo
         run: cargo test -p meet-core --release
       - name: Build
@@ -92,6 +120,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.versao.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -116,4 +146,4 @@ jobs:
         run: |
           v="${{ needs.versao.outputs.versao }}"
           gh release create "v$v" dist/renanmeet-linux-x86_64 dist/renanmeet-windows-x86_64.exe dist/SHA256SUMS dist/SHA256SUMS.minisig \
-            --title "RenanMeet v$v" --generate-notes --target "$GITHUB_SHA"
+            --title "RenanMeet v$v" --generate-notes --target "${{ needs.versao.outputs.sha }}"
