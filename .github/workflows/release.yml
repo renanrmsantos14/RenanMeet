@@ -88,16 +88,28 @@ jobs:
           ref: ${{ needs.versao.outputs.sha }}
       - name: Dependências do Linux
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
+        uses: awalsh128/cache-apt-pkgs-action@latest
+        with:
+          packages: libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
+          version: 1
       - uses: dtolnay/rust-toolchain@stable
       # cache separado por imagem: o de outra versão do Ubuntu traz proc-macros que não carregam aqui
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.os }}
-      - name: Testes do núcleo
-        run: cargo test -p meet-core --release
+      # os testes rodam no CI do PR (ci.yml); aqui só compila o que vai ser publicado
       - name: Build
-        run: cargo build --release -p meet-app
+        run: cargo build --locked --release -p meet-app
+      # o assinador sai daqui, com o cache já quente, e o job publicar não compila nada
+      - name: Assinador
+        if: runner.os == 'Linux'
+        run: cargo build --locked --release -p meet-core --example chave_release
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: assinador
+          path: target/release/examples/chave_release
+          if-no-files-found: error
       - name: Conferir a glibc exigida (até 2.39)
         if: runner.os == 'Linux'
         run: |
@@ -115,7 +127,7 @@ jobs:
 
   publicar:
     needs: [versao, build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -125,11 +137,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: renanmeet-*
           merge-multiple: true
-      - name: Dependências do assinador
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: assinador
+          path: bin
       - name: Lista de hashes e assinatura
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
@@ -138,8 +151,9 @@ jobs:
           cd dist
           { echo "# versao ${{ needs.versao.outputs.versao }}"; sha256sum renanmeet-linux-x86_64 renanmeet-windows-x86_64.exe; } > SHA256SUMS
           cd ..
-          cargo run --release -q -p meet-core --example chave_release -- assinar dist/SHA256SUMS
-          cargo run --release -q -p meet-core --example chave_release -- verificar dist/SHA256SUMS
+          chmod +x bin/chave_release
+          bin/chave_release assinar dist/SHA256SUMS
+          bin/chave_release verificar dist/SHA256SUMS
       - name: Criar o release
         env:
           GH_TOKEN: ${{ github.token }}
