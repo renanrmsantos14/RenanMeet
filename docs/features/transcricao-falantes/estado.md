@@ -1,13 +1,13 @@
 # Transcrição e falantes mais fiéis
 
 - Nível: 2 (mexe em Groq, transcrição, reagrupamento de vozes e captura do Windows; não cabe numa tarefa só)
-- Etapa: 3 de 7 Spec e plano
-- Próximo passo: reproduzir o item 4 (trecho curto) com o `meetcli` no áudio real e fechar o plano · sozinho
+- Etapa: 4 de 7 Go
+- Próximo passo: responder o card do Go · com você
 - Branch e PR: `t3/auditar-transcricao-falantes-reuniao` · ainda não
 - Protótipo: sem protótipo (não muda tela)
 - Go: pendente
 - PROD: ainda não
-- Atualizado: 01/12/2026 20:40
+- Atualizado: 01/12/2026 21:05
 
 ## Origem: auditoria de uma reunião real (01/12/2026, 77 s, presencial, 2 falantes)
 O áudio e o texto da reunião não entram no repo. Só os números:
@@ -17,6 +17,7 @@ O áudio e o texto da reunião não entram no repo. Só os números:
 - Alucinação no silêncio ("Obrigado." em 0–1 s, `no_speech_prob` 0,86) e frase com início em 30,0 s para fala que começa em 46,3 s.
 - Microfone Realtek com aprimoramentos ligados (registro: `Disable_SysFx` vazio, APOs registrados) e modo bruto aceito pelo dispositivo (`RawProcessingSupported` verdadeiro). Agudos 22–30 dB abaixo dos graves.
 - Groq real, 5 variações do mesmo áudio (whisper-large-v3, temperatura 0): o texto muda a cada variação nos trechos difíceis, sinal de que o gargalo do texto é a qualidade do áudio captado. Cortar o silêncio removeu a alucinação e acertou os tempos. Com `prompt`, o Whisper escreveu o próprio prompt no texto, inventou nomes e os tempos viraram grade de 1–2 s. FLAC no lugar de Opus: inconclusivo (uma amostra, sem gabarito do que foi dito).
+- Reagrupamento reproduzido com o `meetcli diarize --speakers 2` no áudio real (14 s / 8 s, igual ao gravado no app): 3 turnos trocados contra o Sherpa e contra o tom de voz, 2,3 s de 19,8 s (11,6 %). Dois são trechos < 0,8 s que herdaram o vizinho (0,61 s e 0,78 s) e um é um trecho de 0,91 s agrupado errado pela impressão de voz. O Sherpa sozinho acertou os três.
 - Tempo por palavra da Groq erra ±0,3–0,5 s: cortar palavra a palavra separa palavras soltas; por frase (pontuação ou pausa), com voto das palavras, acerta.
 
 ## Decisões
@@ -34,12 +35,17 @@ O áudio e o texto da reunião não entram no repo. Só os números:
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
+| 1 | CI de PR: `.github/workflows/ci.yml` (testes do `meet-core` no Linux, build do app no Windows com o `.exe` como artefato). Sessão principal | — | 8: abrir PR → testes e build rodam | execução verde no PR | 4 | pendente |
+| 2 | Groq com tempo por palavra e `no_speech_prob`: `groq.rs`, `tools/testaudio/groq_mock.py`. Sonnet | — | 4: resposta sem `words` → funciona por trecho | `cargo test -p meet-core groq` (servidor local) | 4 | pendente |
+| 3 | Frases por falante, descarte de alucinação e palavra esticada: `transcribe.rs`, `pipeline.rs`. Sonnet | 2 | 1, 2 e 3 | testes unitários com os números do caso real (texto fictício) e a reunião real reprocessada numa cópia dos dados com o `meetcli` e a Groq real, comparada com o gabarito de tom | 4 | pendente |
+| 4 | Trecho curto mantém o falante do Sherpa; medir o limite do trecho curto (0,8 / 1,0 / 1,2 s): `voice/refine.rs`. Sonnet | — | 5 e 7 | teste unitário; `meetcli diarize` no áudio real (hoje 2,3 s de 19,8 s trocados); DER sintético no desktop Linux (`verificar-diarizacao`) | 4 | pendente |
+| 5 | Captura do microfone padrão em modo bruto (WASAPI), com volta para a captura atual: `audio/capture_win.rs`, `Cargo.toml`. Opus | 1 | 6 | build do Windows no CI; duas gravações do Renan lendo o mesmo texto (release atual e artefato do PR): espectro e erro de palavras na Groq | 5 | pendente |
+| 6 | Revisão do diff contra a spec, `qualidade-antes-do-pr`, `verificacao-manter`, PR | 1–5 | todos | tabela preenchida e CI verde | — | pendente |
 
 ## Pendências e fora de escopo
 - Prompt de contexto e FLAC: reavaliar quando houver gravação com texto conhecido.
 - Cortar silêncio antes do envio à Groq: idem.
 - Cadastro da voz do dono no app (nenhuma voz salva hoje): ação do Renan, sem código.
-- Item 4 (trecho curto herda o vizinho) ainda é inferência: reproduzir antes de planejar a correção.
 
 ## Retro
 -
