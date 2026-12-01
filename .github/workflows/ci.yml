@@ -1,0 +1,57 @@
+# Testes e build a cada PR que mexe em código. O release continua manual (release.yml).
+name: CI
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/ci.yml"
+
+permissions:
+  contents: read
+
+# um push novo no mesmo PR cancela a execução anterior
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Testes (Linux)
+    # mesma imagem do release: o ubuntu-latest gera executável que pede glibc mais nova
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências do Linux
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ubuntu-24.04
+      - name: Testes do núcleo
+        run: cargo test -p meet-core --release
+      - name: App compila
+        run: cargo check --release -p meet-app
+
+  windows:
+    name: Testes e build (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-latest
+      - name: Testes do núcleo
+        run: cargo test -p meet-core --release
+      - name: Build
+        run: cargo build --release -p meet-app
+      # para testar o PR no Windows sem publicar release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renanmeet-windows-pr
+          path: target/release/renanmeet.exe
+          if-no-files-found: error
+          retention-days: 7

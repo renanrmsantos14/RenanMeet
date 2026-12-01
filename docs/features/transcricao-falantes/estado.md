@@ -1,11 +1,11 @@
 # Transcrição e falantes mais fiéis
 
 - Nível: 2 (mexe em Groq, transcrição, reagrupamento de vozes e captura do Windows; não cabe numa tarefa só)
-- Etapa: 4 de 7 Go
-- Próximo passo: responder o card do Go · com você
+- Etapa: 5 de 7 Construir
+- Próximo passo: tarefa 2 (Groq com tempo por palavra) · sozinho
 - Branch e PR: `t3/auditar-transcricao-falantes-reuniao` · ainda não
 - Protótipo: sem protótipo (não muda tela)
-- Go: pendente
+- Go: 01/12/2026 21:10 por Renan (clique no card do Go)
 - PROD: ainda não
 - Atualizado: 01/12/2026 21:05
 
@@ -30,7 +30,7 @@ O áudio e o texto da reunião não entram no repo. Só os números:
 | 01/12/2026 | FLAC fora por ora | Resultado inconclusivo sem gabarito; evita dependência nova sem ganho provado | Renan |
 | 01/12/2026 | Renan grava dois testes de 30 s com texto conhecido (antes e depois do modo bruto) | Erro de palavras medido e prova da captura no notebook | Renan |
 | 01/12/2026 | CI de PR no mesmo PR da feature | Hoje só existe o release manual | Renan |
-| 01/12/2026 | Não cortar o silêncio antes de enviar; corrigir depois com a separação de vozes | Mesmo com tempo por palavra o Whisper estica a 1ª palavra sobre o silêncio (36,4–46,8 s); cortar o áudio arrisca perder fala baixa | Claude (a confirmar no Go) |
+| 01/12/2026 | Não cortar o silêncio antes de enviar; corrigir depois com a separação de vozes | Mesmo com tempo por palavra o Whisper estica a 1ª palavra sobre o silêncio (36,4–46,8 s); cortar o áudio arrisca perder fala baixa | Claude, confirmado pelo Renan no Go |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
