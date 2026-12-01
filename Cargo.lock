@@ -2819,6 +2819,7 @@ version = "0.0.6"
 dependencies = [
  "anyhow",
  "arboard",
+ "cpal",
  "dirs",
  "global-hotkey",
  "ksni",

@@ -378,6 +378,8 @@ export component App inherits Window {
     in property <bool> has-audio;
     in property <bool> audio-loading;
     in property <bool> playing;
+    // fala que está tocando (-1: nenhuma); a transcrição rola para acompanhá-la
+    in property <int> active-line: -1;
     in-out property <float> pos;
     in property <float> dur;
     in property <string> pos-text: "00:00";
@@ -823,8 +825,31 @@ export component App inherits Window {
                         action-kind: "primary";
                         act => { root.reprocess(); }
                     }
-                    if root.tab == "transcricao" && root.lines.length > 0: ListView {
+                    if root.tab == "transcricao" && root.lines.length > 0: lv := ListView {
+                        property <int> last: -1;
+                        property <int> active: root.active-line;
+                        // fala fora das linhas montadas (salto longo ou aba recém-aberta): rola por estimativa;
+                        // a linha, ao ser montada, ajusta a posição exata (init => follow)
+                        function jump() {
+                            if self.active >= 0 && (self.last < 0 || abs(self.active - self.last) > 20) {
+                                self.viewport-y = min(0px, max(self.visible-height - self.viewport-height,
+                                    self.visible-height * 0.25 - self.viewport-height * self.active / root.lines.length));
+                            }
+                            self.last = self.active;
+                        }
+                        init => { self.jump(); }
+                        changed active => { self.jump(); }
                         for l in root.lines: Rectangle {
+                            property <bool> on: l.active;
+                            // tocando e a fala ativa fora do terço de cima/meio: traz para 1/4 da altura.
+                            // Se a pessoa rolou para longe, a linha nem está montada e a lista não pula.
+                            function follow() {
+                                if self.on && root.playing && (self.y + lv.viewport-y < 0 || self.y + self.height + lv.viewport-y > lv.visible-height * 0.75) {
+                                    lv.viewport-y = min(0px, max(lv.visible-height - lv.viewport-height, lv.visible-height * 0.25 - self.y));
+                                }
+                            }
+                            init => { self.follow(); }
+                            changed on => { self.follow(); }
                             Rectangle {
                                 x: 8px;
                                 y: 2px;

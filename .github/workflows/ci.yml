@@ -1,0 +1,36 @@
+# Confere cada PR que mexe no app: compila no Linux e no Windows e roda os testes do app no Linux.
+# O Windows não compila nas máquinas de desenvolvimento (falta MSVC); é aqui que o código só de Windows é provado.
+name: CI
+
+on:
+  pull_request:
+    paths: [crates/**, assets/**, Cargo.toml, Cargo.lock, .github/workflows/ci.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências do Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-${{ matrix.os }}
+      - name: Compilar o app
+        run: cargo check --locked -p meet-app
+      - name: Testes do app
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p meet-app
