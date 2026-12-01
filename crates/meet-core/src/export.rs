@@ -146,7 +146,11 @@ pub fn send_to_wiki(f: &Full, wiki: &Path) -> Result<(PathBuf, Option<String>)> 
 }
 
 fn git(wiki: &Path, args: &[&str]) -> Result<()> {
-    let out = Command::new("git").arg("-C").arg(wiki).args(args).output().context("executar git")?;
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(wiki).args(args);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // CREATE_NO_WINDOW
+    let out = cmd.output().context("executar git")?;
     if !out.status.success() {
         bail!("git {}: {}", args[0], String::from_utf8_lossy(&out.stderr).trim());
     }
