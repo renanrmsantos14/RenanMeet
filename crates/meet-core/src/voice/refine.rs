@@ -65,10 +65,35 @@ pub fn agglomerate(vs: &[Vec<f32>], weights: &[f32], k: Option<usize>, threshold
     lab
 }
 
+/// Rótulo de um item curto demais para a impressão de voz: o grupo onde ficou a maior parte (em
+/// segundos) do falante que o Sherpa deu a ele. Num bate-papo de frases curtas o vizinho no tempo é
+/// justamente a outra pessoa; ele só decide quando o falante do Sherpa não tem nenhum item medido.
+fn short_label(i: usize, items: &[(f64, f64)], sherpa: &[i64], label: &[Option<usize>]) -> Option<usize> {
+    let mut secs: Vec<(usize, f64)> = Vec::new();
+    for k in (0..items.len()).filter(|&k| sherpa[k] == sherpa[i]) {
+        if let Some(l) = label[k] {
+            let d = items[k].1 - items[k].0;
+            match secs.iter_mut().find(|(x, _)| *x == l) {
+                Some(e) => e.1 += d,
+                None => secs.push((l, d)),
+            }
+        }
+    }
+    if let Some(&(l, _)) = secs.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+        return Some(l);
+    }
+    let mid = |k: usize| (items[k].0 + items[k].1) / 2.0;
+    (0..items.len())
+        .filter(|&k| label[k].is_some())
+        .min_by(|&x, &y| (mid(x) - mid(i)).abs().total_cmp(&(mid(y) - mid(i)).abs()))
+        .and_then(|k| label[k])
+}
+
 /// `num_speakers`: se conhecido; senão junta enquanto a distância média (1 − cosseno, centralizado) ficar abaixo de `distance`.
 pub fn refine(ex: &mut Extractor, pcm: &[f32], spans: &[Span], num_speakers: Option<usize>, distance: f32) -> Result<Vec<Span>> {
     // itens: trechos de até 6 s
     let mut items: Vec<(f64, f64)> = Vec::new();
+    let mut sherpa: Vec<i64> = Vec::new(); // falante que o Sherpa deu a cada item
     for s in spans {
         let mut a = s.start;
         while a < s.end {
@@ -76,6 +101,7 @@ pub fn refine(ex: &mut Extractor, pcm: &[f32], spans: &[Span], num_speakers: Opt
             // evita sobra minúscula no fim
             let b = if s.end - b < MIN_ITEM { s.end } else { b };
             items.push((a, b));
+            sherpa.push(s.cluster);
             a = b;
         }
     }
@@ -108,23 +134,13 @@ pub fn refine(ex: &mut Extractor, pcm: &[f32], spans: &[Span], num_speakers: Opt
     let (idx, vs): (Vec<usize>, Vec<Vec<f32>>) = embedded.into_iter().unzip();
     let w: Vec<f32> = idx.iter().map(|&i| (items[i].1 - items[i].0) as f32).collect();
     let lab = agglomerate(&vs, &w, num_speakers, distance);
-    // rótulo de cada item: o do embutido; itens curtos herdam o do vizinho mais próximo no tempo
     let mut label: Vec<Option<usize>> = vec![None; items.len()];
     for (&i, &l) in idx.iter().zip(&lab) {
         label[i] = Some(l);
     }
-    let known: Vec<usize> = (0..items.len()).filter(|i| label[*i].is_some()).collect();
     let mut out: Vec<Span> = Vec::new();
     for i in 0..items.len() {
-        let l = label[i].or_else(|| {
-            let mid = (items[i].0 + items[i].1) / 2.0;
-            known.iter().min_by(|&&x, &&y| {
-                let dx = ((items[x].0 + items[x].1) / 2.0 - mid).abs();
-                let dy = ((items[y].0 + items[y].1) / 2.0 - mid).abs();
-                dx.total_cmp(&dy)
-            }).and_then(|&x| label[x])
-        });
-        let Some(l) = l else { continue };
+        let Some(l) = label[i].or_else(|| short_label(i, &items, &sherpa, &label)) else { continue };
         // junta com o anterior se mesmo rótulo e contíguo
         if let Some(last) = out.last_mut() {
             if last.cluster == l as i64 && items[i].0 - last.end < 0.6 {
@@ -140,6 +156,18 @@ pub fn refine(ex: &mut Extractor, pcm: &[f32], spans: &[Span], num_speakers: Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trecho_curto_fica_com_o_falante_do_sherpa_nao_com_o_vizinho() {
+        // A fala 2 s, B responde em 0,6 s (curto: sem impressão de voz), A continua, B fala 3 s
+        let items = [(0.0, 2.0), (2.1, 2.7), (2.8, 4.8), (10.0, 13.0)];
+        let sherpa = [0, 1, 0, 1];
+        let label = [Some(0), None, Some(0), Some(1)];
+        assert_eq!(short_label(1, &items, &sherpa, &label), Some(1));
+        // o falante do Sherpa não tem nenhum item medido: vale o vizinho no tempo
+        assert_eq!(short_label(1, &items, &[0, 2, 0, 1], &label), Some(0));
+        assert_eq!(short_label(0, &[(0.0, 0.5)], &[0], &[None]), None);
+    }
 
     #[test]
     fn agrupa_dois_grupos() {
