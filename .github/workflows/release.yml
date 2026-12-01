@@ -88,10 +88,7 @@ jobs:
           ref: ${{ needs.versao.outputs.sha }}
       - name: Dependências do Linux
         if: runner.os == 'Linux'
-        uses: awalsh128/cache-apt-pkgs-action@latest
-        with:
-          packages: libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
-          version: 1
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
       # cache separado por imagem: o de outra versão do Ubuntu traz proc-macros que não carregam aqui
       - uses: Swatinem/rust-cache@v2
