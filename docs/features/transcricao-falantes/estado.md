@@ -2,12 +2,13 @@
 
 - Nível: 2 (mexe em Groq, transcrição, reagrupamento de vozes e captura do Windows; não cabe numa tarefa só)
 - Etapa: 6 de 7 Revisar e verificar
-- Próximo passo: receber o DER sintético do desktop Linux e revisar o diff · sozinho
-- Branch e PR: `t3/auditar-transcricao-falantes-reuniao` · ainda não
+- Próximo passo: CI verde no PR #17 e marcar pronto; depois QA e merge · com você
+- Branch e PR: `t3/auditar-transcricao-falantes-reuniao` · [#17](https://github.com/renanrmsantos14/RenanMeet/pull/17)
 - Protótipo: sem protótipo (não muda tela)
-- Go: 01/12/2026 21:10 por Renan (clique no card do Go)
+- Go: 01/12/2026 17:16 por Renan (clique no card do Go)
 - PROD: ainda não
-- Atualizado: 01/12/2026
+- Segurança: sem superfície tocada (nenhuma dependência nova; a chave da Groq não aparece em log, argumento nem no repo)
+- Atualizado: 02/12/2026
 
 ## Origem: auditoria de uma reunião real (01/12/2026, 77 s, presencial, 2 falantes)
 O áudio e o texto da reunião não entram no repo. Só os números:
@@ -34,6 +35,7 @@ O áudio e o texto da reunião não entram no repo. Só os números:
 | 01/12/2026 | A pausa entre palavras só separa a frase quando os dois lados são de falantes diferentes | Na reunião real a pausa de 0,8 s partia "Bom dia" em duas linhas e deixava a 1ª palavra solta no silêncio | Claude |
 | 01/12/2026 | Captura em modo bruto sai do diff e da spec | A medição refutou a hipótese: com o modo bruto ativo o piso continua em −84 dBFS e os agudos iguais. O filtro está abaixo da camada que o modo bruto desliga (provável: processamento do próprio dispositivo ou do fabricante, Dell com Waves e Realtek) | Claude, pela regra de prova; Renan pode reabrir |
 | 01/12/2026 | CI: fica o da `main` (PR #19) | Conflito de arquivo novo dos dois lados; o da `main` cobre o cenário 8 | Claude |
+| 02/12/2026 | Frase sem voz só se cola no vizinho quando a anterior ficou sem ponto final | A revisão achou que a junção sem limite dava a fala real sem voz ao vizinho, contra o cenário 3; a regra mantém "Bom dia" numa linha | Claude |
 | 01/12/2026 | Limite do trecho curto fica em 0,8 s | Os três limites deram o mesmo resultado no áudio real: a impressão de voz já recusa menos de 1 s, então trecho de 0,8–1,0 s caía no vizinho sem aviso (era o terceiro turno trocado) | Claude |
 
 ## Tarefas e provas
@@ -42,9 +44,9 @@ O áudio e o texto da reunião não entram no repo. Só os números:
 | 1 | CI de PR | — | 8: abrir PR → testes e build rodam | A `main` ganhou CI próprio no PR #19 durante a construção; no merge fiquei com ele (testes do núcleo e do app no Linux, `cargo check` do app no Windows). O `ci.yml` desta branch rodou verde uma vez antes do conflito | 4 | passou (pelo CI da main) |
 | 2 | Groq com tempo por palavra e `no_speech_prob`: `groq.rs`, `tools/testaudio/groq_mock.py`. Sonnet | — | 4: resposta sem `words` → funciona por trecho | `cargo test -p meet-core --release groq`: 7 passaram | 4 | passou |
 | 3 | Frases por falante, descarte de alucinação e palavra esticada: `transcribe.rs`, `pipeline.rs`. Sonnet | 2 | 1, 2 e 3 | testes unitários com os números do caso real (texto fictício) e a reunião real reprocessada numa cópia dos dados com o `meetcli` e a Groq real, comparada com o gabarito de tom. `cargo test ... transcribe`: 14 passaram. Reunião real na cópia: sem a linha inventada em 0–1 s, 1ª linha em 46,30 s (fala real 46,27 s), 13 linhas; 2 ainda no falante errado por causa do reagrupamento (tarefa 4) | 4 | passou |
-| 4 | Trecho curto mantém o falante do Sherpa; medir o limite do trecho curto (0,8 / 1,0 / 1,2 s): `voice/refine.rs`. Sonnet | — | 5 e 7 | teste unitário; `meetcli diarize` no áudio real (hoje 2,3 s de 19,8 s trocados); `cargo test ... refine`: 3 passaram. `meetcli diarize` no áudio real contra o gabarito de tom: de 2,87 s para 0,57 s trocados em 19,78 s (14,5 % → 2,9 %), nenhum turno trocado; igual com limite 0,8 / 1,0 / 1,2 s (fica 0,8). Reunião real reprocessada na cópia: as 13 linhas no falante do gabarito. DER sintético no desktop Linux: pendente | 4 | passou (falta o DER) |
+| 4 | Trecho curto mantém o falante do Sherpa; medir o limite do trecho curto (0,8 / 1,0 / 1,2 s): `voice/refine.rs`. Sonnet | — | 5 e 7 | teste unitário; `meetcli diarize` no áudio real (hoje 2,3 s de 19,8 s trocados); `cargo test ... refine`: 3 passaram. `meetcli diarize` no áudio real contra o gabarito de tom: de 2,87 s para 0,57 s trocados em 19,78 s (14,5 % → 2,9 %), nenhum turno trocado; igual com limite 0,8 / 1,0 / 1,2 s (fica 0,8). Reunião real reprocessada na cópia: as 13 linhas no falante do gabarito. DER sintético no desktop Linux (main → branch, mesma rodada): online nº conhecido 0,3 → 0,4 %, online auto 0,6 → 0,5 %, canal único informado 6,7 → 7,5 %, canal único auto 7,6 → 8,4 %, todos dentro dos 3 pontos; voz conhecida e `e2e.sh` (22,8 s, pico 374 MB) passaram. Os sintéticos não têm turnos < 1 s | 4 | passou |
 | 5 | Captura do microfone padrão em modo bruto (WASAPI) | 1 | 6 (retirado da spec) | Implementada por subagente Opus, compilou, 4 testes novos passaram e o modo bruto abriu de verdade (`microfone em modo bruto (WASAPI RAW)`). Medição com o mesmo binário, 14 s em cada modo: piso entre falas mediana −84 dBFS no bruto e −79 dBFS no modo atual; energia acima de 2 kHz igual nos dois (−24 e −21 dB em 2–4 kHz; −30 e −29 dB em 4–8 kHz). O gate e o abafamento não saem com o modo bruto | 4 | hipótese refutada; código fora do diff |
-| 6 | Revisão do diff contra a spec, `qualidade-antes-do-pr`, `verificacao-manter`, PR | 1–5 | todos | tabela preenchida e CI verde | — | pendente |
+| 6 | Revisão do diff contra a spec, `qualidade-antes-do-pr`, `verificacao-manter`, PR | 1–5 | todos | `/code-review high --fix`: 3 correções (trecho sem palavras repetia o texto, ponto antes de aspas, frase completa sem voz colada no vizinho), cada uma com teste; 2 passadas de simplificação; `cargo test -p meet-core --release`: 73 passaram; reunião real reprocessada de novo: as mesmas 13 linhas. Skills `verificar-transcricao` e `verificar-diarizacao` atualizadas. CI: ver PR | — | passou (falta o CI) |
 
 ## Pendências e fora de escopo
 - Prompt de contexto e FLAC: reavaliar quando houver gravação com texto conhecido.
@@ -54,4 +56,6 @@ O áudio e o texto da reunião não entram no repo. Só os números:
 - Teste de leitura com texto conhecido: deixou de ser prova da captura; continua útil para medir erro de palavras ao mexer no microfone.
 
 ## Retro
--
+- A hipótese do modo bruto custou uma rodada de construção e medição: medir o microfone (piso e agudos) com o caminho já existente do Windows antes de implementar teria refutado antes.
+- O gabarito por tom de voz destravou a prova em áudio real sem precisar transcrever à mão; vale repetir em novas auditorias.
+- Os áudios sintéticos não cobrem turnos < 1 s; o caso que motivou a feature só aparece no teste unitário e na reunião real.
