@@ -92,16 +92,34 @@ impl Groq {
     }
 
     /// Chat em modo JSON: devolve o texto da resposta (um objeto JSON).
+    /// No modo JSON a Groq recusa (400 `json_validate_failed`) quando o modelo escreve um JSON inválido.
+    /// Aí aproveita o objeto que estiver no `failed_generation` e, se não houver, pede de novo sem o
+    /// modo JSON (quem chama já extrai o objeto do texto).
     pub fn chat_json(&self, model: &str, system: &str, user: &str) -> Result<String> {
-        let payload = json!({
+        match self.chat(model, system, user, true) {
+            Err(e) => match e.downcast_ref::<ApiError>().and_then(ApiError::failed_generation) {
+                Some(raw) => match json_object(&raw) {
+                    Some(obj) => Ok(obj),
+                    None => self.chat(model, system, user, false),
+                },
+                None => Err(e),
+            },
+            ok => ok,
+        }
+    }
+
+    fn chat(&self, model: &str, system: &str, user: &str, json_mode: bool) -> Result<String> {
+        let mut payload = json!({
             "model": model,
             "temperature": 0.2,
-            "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
         });
+        if json_mode {
+            payload["response_format"] = json!({"type": "json_object"});
+        }
         let resp = self.send(|| {
             self.agent
                 .post(&format!("{}/chat/completions", self.base))
@@ -127,14 +145,14 @@ impl Groq {
                 Ok(r) => return Ok(r),
                 Err(ureq::Error::Status(code, r)) => {
                     let wait = r.header("retry-after").and_then(|v| v.trim().parse::<f64>().ok()).filter(|w| w.is_finite() && *w >= 0.0);
-                    let detail = r.into_string().unwrap_or_default();
-                    last = anyhow!("Groq respondeu {code}: {}", short_error(&detail));
+                    let body = r.into_string().unwrap_or_default();
                     if code == 401 {
                         bail!("chave da Groq recusada (401): confira a chave nas configurações");
                     }
                     if code != 429 && code < 500 {
-                        return Err(last);
+                        return Err(ApiError { code, body }.into());
                     }
+                    last = anyhow!("Groq respondeu {code}: {}", short_error(&body));
                     if attempt + 1 < MAX_TRIES {
                         std::thread::sleep(Duration::from_secs_f64(wait.unwrap_or(2f64.powi(attempt as i32 + 1)).min(60.0)));
                     }
@@ -149,6 +167,38 @@ impl Groq {
         }
         Err(last)
     }
+}
+
+/// Erro de cliente (4xx) da Groq, com o corpo guardado para quem precisar dos detalhes.
+#[derive(Debug)]
+struct ApiError {
+    code: u16,
+    body: String,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Groq respondeu {}: {}", self.code, short_error(&self.body))
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+impl ApiError {
+    /// O texto que o modelo gerou quando a Groq recusou o JSON (`json_validate_failed`).
+    fn failed_generation(&self) -> Option<String> {
+        let v: Value = serde_json::from_str(&self.body).ok()?;
+        let err = &v["error"];
+        let gen = err["failed_generation"].as_str();
+        (self.code == 400 && (err["code"] == "json_validate_failed" || gen.is_some())).then(|| gen.unwrap_or("").to_string())
+    }
+}
+
+/// O primeiro `{` até o último `}`, se formar um objeto JSON válido.
+fn json_object(s: &str) -> Option<String> {
+    let (a, b) = (s.find('{')?, s.rfind('}')?);
+    let slice = s.get(a..=b)?;
+    serde_json::from_str::<Value>(slice).ok().filter(Value::is_object).map(|_| slice.to_string())
 }
 
 fn short_error(body: &str) -> String {
@@ -302,5 +352,34 @@ mod tests {
         let e = Groq::with_base("k", &base).chat_json("x", "s", "u").unwrap_err().to_string();
         assert!(e.contains("404") && e.contains("model_not_found"), "{e}");
         assert_eq!(srv.join().unwrap().len(), 1);
+    }
+
+    fn chat(content: &str) -> crate::testserver::Reply {
+        crate::testserver::Reply::ok(json!({"choices": [{"message": {"content": content}}]}).to_string())
+    }
+
+    fn json_recusado(generated: &str) -> crate::testserver::Reply {
+        let body = json!({"error": {"message": "Failed to generate JSON. Please adjust your prompt. See 'failed_generation' for more details.",
+            "type": "invalid_request_error", "code": "json_validate_failed", "failed_generation": generated}});
+        crate::testserver::Reply::status(400, &body.to_string())
+    }
+
+    #[test]
+    fn json_recusado_aproveita_o_objeto_do_failed_generation() {
+        use crate::testserver::serve;
+        let (base, srv) = serve(vec![json_recusado("Aqui está a ata:\n{\"resumo\":\"R\"}")]);
+        assert_eq!(Groq::with_base("k", &base).chat_json("x", "s", "u").unwrap(), r#"{"resumo":"R"}"#);
+        assert_eq!(srv.join().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn json_recusado_e_invalido_pede_de_novo_sem_modo_json() {
+        use crate::testserver::serve;
+        let (base, srv) = serve(vec![json_recusado(r#"{"resumo": "disse "sim" e saiu"#), chat("```json\n{\"resumo\":\"R\"}\n```")]);
+        assert!(Groq::with_base("k", &base).chat_json("x", "s", "u").unwrap().contains(r#""resumo":"R""#));
+        let seen = srv.join().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(String::from_utf8_lossy(&seen[0].body).contains("json_object"));
+        assert!(!String::from_utf8_lossy(&seen[1].body).contains("response_format"), "a 2ª tentativa vai sem modo JSON");
     }
 }
