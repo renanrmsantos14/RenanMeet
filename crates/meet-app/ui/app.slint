@@ -360,6 +360,13 @@ export component App inherits Window {
     in-out property <bool> rec-online: true;
     in-out property <string> rec-people: "";
     in property <string> rec-error;
+    // importação: diálogo com o modo e área de soltar arquivos
+    in property <bool> imp-dialog;
+    in property <string> imp-title: "Importar áudio";
+    in property <string> imp-files;
+    in-out property <bool> imp-online: true;
+    in-out property <string> imp-people: "";
+    in property <bool> drop-hover;
 
     // detalhe
     in property <string> d-title;
@@ -410,6 +417,8 @@ export component App inherits Window {
     callback search(string);
     callback open-record;
     callback cancel-record;
+    callback confirm-import;
+    callback cancel-import;
     callback start-record;
     callback stop-record;
     callback set-view(string);
@@ -450,6 +459,8 @@ export component App inherits Window {
     property <bool> welcome: !has-key && query == "" && list-error == "" && meetings.length == 0;
     property <float> rec-k: rec-dialog ? 1 : 0;
     animate rec-k { duration: 180ms; easing: ease-out; }
+    property <float> imp-k: imp-dialog ? 1 : 0;
+    animate imp-k { duration: 180ms; easing: ease-out; }
     property <float> del-k: confirm-delete ? 1 : 0;
     animate del-k { duration: 180ms; easing: ease-out; }
 
@@ -566,7 +577,7 @@ export component App inherits Window {
                     if root.list-error == "" && root.meetings.length == 0: EmptyState {
                         icon: root.query == "" ? Icons.vazio : Icons.busca-vazia;
                         title: root.query == "" ? "Nenhuma reunião ainda" : "Nada encontrado";
-                        body: root.query == "" ? "Grave ou importe um áudio para começar." : "Tente outra palavra da conversa ou do título.";
+                        body: root.query == "" ? "Grave, importe ou arraste um áudio para cá." : "Tente outra palavra da conversa ou do título.";
                         action: root.query == "" ? "Importar áudio" : "Limpar busca";
                         action-icon: root.query == "" ? Icons.importar : Icons.nenhum;
                         act => { if root.query == "" { root.import-file(); } else { root.query = ""; root.search(""); } }
@@ -1172,6 +1183,59 @@ export component App inherits Window {
                 Button { label: "Cancelar"; kind: "ghost"; clicked => { root.cancel-record(); } }
                 // durante o fade de saída o clique não pode começar uma gravação
                 Button { label: "Começar a gravar"; icon: Icons.mic; kind: "primary"; clicked => { if root.rec-dialog { root.start-record(); } } }
+            }
+        }
+    }
+
+    // diálogo de importação (continua montado enquanto some)
+    if root.imp-dialog || root.imp-k > 0: Dialog {
+        k: root.imp-k;
+        open: root.imp-dialog;
+        box-width: 500px;
+        dismiss => { root.cancel-import(); }
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: root.imp-title; font-size: 19px; font-weight: 800; color: Theme.text; }
+                Text { text: root.imp-files; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+            }
+            Tabs {
+                items: [{ label: "Online" }, { label: "Presencial" }];
+                current: root.imp-online ? 0 : 1;
+                activated(i) => { root.imp-online = i == 0; }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Nº de participantes (opcional)"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                LineEdit { width: 80px; text <=> root.imp-people; placeholder-text: "auto"; }
+            }
+            Text { text: "A transcrição e a ata começam sozinhas, uma reunião por vez."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button { label: "Cancelar"; kind: "ghost"; clicked => { root.cancel-import(); } }
+                Button { label: "Importar"; icon: Icons.importar; kind: "primary"; clicked => { if root.imp-dialog { root.confirm-import(); } } }
+            }
+        }
+    }
+
+    // arquivo sendo arrastado sobre a janela
+    if root.drop-hover: Rectangle {
+        background: #000000.with-alpha(0.55);
+        Rectangle {
+            x: 16px; y: 16px; width: parent.width - 32px; height: parent.height - 32px;
+            border-radius: 16px;
+            border-width: 2px;
+            border-color: Theme.accent;
+            background: Theme.accent.with-alpha(0.08);
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                HorizontalLayout { alignment: center; Icon { source: Icons.importar; colorize: Theme.text; size: 40px; } }
+                Text { text: "Solte para importar"; font-size: 20px; font-weight: 800; color: Theme.text; horizontal-alignment: center; }
+                Text { text: "Cada áudio vira uma reunião."; color: Theme.muted; horizontal-alignment: center; }
             }
         }
     }

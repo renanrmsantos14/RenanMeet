@@ -7,18 +7,25 @@ use anyhow::{anyhow, Result};
 #[cfg(windows)]
 use anyhow::bail;
 
-pub fn pick_audio() -> Result<Option<PathBuf>> {
+/// Formatos que a importação aceita (o `meet-core` decodifica todos).
+pub const AUDIO_EXTS: [&str; 8] = ["opus", "ogg", "wav", "m4a", "mp3", "flac", "aac", "mp4"];
+
+pub fn is_audio(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO_EXTS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Seletor de arquivo com vários áudios de uma vez; vazio = cancelou.
+pub fn pick_audio() -> Result<Vec<PathBuf>> {
     #[cfg(target_os = "linux")]
     let out = Command::new("zenity")
-        .args(["--file-selection", "--title=Importar áudio", "--file-filter=Áudio | *.opus *.ogg *.wav *.m4a *.mp3 *.flac *.aac *.mp4"])
+        .args(["--file-selection", "--multiple", "--separator=\n", "--title=Importar áudio", "--file-filter=Áudio | *.opus *.ogg *.wav *.m4a *.mp3 *.flac *.aac *.mp4"])
         .output()
         .map_err(|_| anyhow!("instale o zenity para escolher arquivos"))?;
     #[cfg(windows)]
     let out = hidden("powershell")
-        .args(["-NoProfile", "-Command", "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Filter='Áudio|*.opus;*.ogg;*.wav;*.m4a;*.mp3;*.flac;*.aac;*.mp4'; if($d.ShowDialog() -eq 'OK'){$d.FileName}"])
+        .args(["-NoProfile", "-Command", "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Multiselect=$true; $d.Filter='Áudio|*.opus;*.ogg;*.wav;*.m4a;*.mp3;*.flac;*.aac;*.mp4'; if($d.ShowDialog() -eq 'OK'){$d.FileNames -join \"`n\"}"])
         .output()?;
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    Ok((!s.is_empty()).then(|| PathBuf::from(s)))
+    Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect())
 }
 
 pub fn copy_text(text: &str) -> Result<()> {
