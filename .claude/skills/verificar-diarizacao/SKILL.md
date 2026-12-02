@@ -28,11 +28,13 @@ Prova só vale com número medido. Não use áudio de reunião real; tudo é sin
 
 ## Critérios
 - Referência atual (D4): online ≈ 1,0 %, canal único ≈ 4,9 % (nº conhecido) / 5,6 % (auto); 1 h = 9–12 min (95 % é a segmentação do Sherpa; varia com a carga da máquina) e ~540 MB de pico só no processo de análise.
+- Medição de 01/12/2026 (Linux, main → branch de falantes, mesmo áudio): online nº conhecido 0,3 → 0,4 %, online auto 0,6 → 0,5 %, canal único informado 6,7 → 7,5 %, canal único auto 7,6 → 8,4 %. Os números da D4 mudam com sementes e máquina: compare sempre main e branch na mesma rodada.
 - Não regredir a média do `online_*` nem a do `canal_unico_*` registradas em `docs/decisoes.md` (D4) além de 3 pontos.
 - Nenhum falante desconhecido (Caio/Davi) pode receber nome de voz salva (falso positivo = 0).
 - O processo de análise sai ao terminar (RAM devolvida).
 
 ## Armadilhas
+- Trecho menor que 0,8 s (sem impressão de voz) fica com o grupo onde está a maior parte do falante que o Sherpa deu a ele (`refine::short_label`), não com o vizinho no tempo. Os áudios sintéticos não têm turnos menores que 1 s: essa regra só é provada pelo teste unitário e pela reunião real.
 - Voz TTS é mais regular que voz real: DER real tende a ser pior. Diga isso ao reportar.
 - O exe do Sherpa e a lib C não devem ser linkados no mesmo binário com outro onnxruntime: mantenha o exe em subprocesso.
 - `.cache/`, `testdata/out`, `.venv` são ignorados pelo git; não commite áudio nem modelos.

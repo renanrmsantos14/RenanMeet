@@ -4,7 +4,6 @@
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde::Deserialize;
 use serde_json::{json, Value};
 
 const BASE: &str = "https://api.groq.com/openai/v1";
@@ -13,8 +12,19 @@ pub const STT_MODEL: &str = "whisper-large-v3";
 pub const CHAT_MODEL: &str = "openai/gpt-oss-120b";
 const MAX_TRIES: u32 = 4;
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SttSegment {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    /// Probabilidade de o trecho ser silêncio (a Groq manda `no_speech_prob`); ausente vira 0.
+    pub no_speech: f64,
+    /// Palavras do trecho com tempo próprio; vazio quando a resposta não traz `words`.
+    pub words: Vec<SttWord>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SttWord {
     pub start: f64,
     pub end: f64,
     pub text: String,
@@ -59,6 +69,7 @@ impl Groq {
         field("language", language);
         field("response_format", "verbose_json");
         field("temperature", "0");
+        field("timestamp_granularities[]", "word");
         field("timestamp_granularities[]", "segment");
         if let Some(p) = prompt {
             field("prompt", p);
@@ -159,7 +170,36 @@ fn parse_segments(v: &Value) -> Result<Vec<SttSegment>> {
             start: s["start"].as_f64().context("segmento sem 'start'")?,
             end: s["end"].as_f64().context("segmento sem 'end'")?,
             text,
+            no_speech: s["no_speech_prob"].as_f64().unwrap_or(0.0),
+            words: Vec::new(),
         });
+    }
+    // As palavras vêm soltas no topo da resposta: cada uma vai para o trecho com mais sobreposição
+    // de tempo e, sem sobreposição, para o trecho mais próximo.
+    if let Some(words) = v["words"].as_array() {
+        let mut placed = 0usize;
+        for w in words {
+            let (Some(start), Some(end)) = (w["start"].as_f64(), w["end"].as_f64()) else { continue };
+            let end = end.max(start); // tempo invertido não pode virar duração negativa adiante
+            let text = w["word"].as_str().unwrap_or("").trim();
+            if text.is_empty() {
+                continue;
+            }
+            let score = |s: &SttSegment| (end.min(s.end) - start.max(s.start), -((s.start - end).max(start - s.end).max(0.0)));
+            let best = out.iter_mut().max_by(|a, b| {
+                let (x, y) = (score(a), score(b));
+                x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1))
+            });
+            if let Some(seg) = best {
+                seg.words.push(SttWord { start, end, text: text.to_string() });
+                placed += 1;
+            }
+        }
+        // Trecho que ficou sem palavra enquanto as palavras cobrem todo o texto: as dele foram para
+        // o vizinho (tempos desencontrados). Mantê-lo repetiria o texto na transcrição.
+        if placed > 0 && placed >= out.iter().map(|s| s.text.split_whitespace().count()).sum::<usize>() {
+            out.retain(|s| !s.words.is_empty());
+        }
     }
     Ok(out)
 }
@@ -180,6 +220,47 @@ mod tests {
     }
 
     #[test]
+    fn sem_words_nem_no_speech_prob_fica_como_antes() {
+        let v = json!({"segments": [{"start": 0.0, "end": 2.0, "text": "Oi."}, {"start": 2.0, "end": 4.0, "text": "Tchau."}]});
+        let s = parse_segments(&v).unwrap();
+        assert_eq!(s.len(), 2);
+        assert!(s.iter().all(|x| x.words.is_empty() && x.no_speech == 0.0));
+    }
+
+    #[test]
+    fn distribui_palavras_pelo_trecho_de_maior_sobreposicao() {
+        let v = json!({"segments": [
+            {"start": 0.0, "end": 2.0, "text": "Oi tudo.", "no_speech_prob": 0.25},
+            {"start": 5.0, "end": 8.0, "text": "Certo então."}],
+            "words": [
+            {"word": " Oi", "start": 0.1, "end": 0.5},
+            {"word": "tudo.", "start": 1.5, "end": 2.6},
+            {"word": "Certo", "start": 5.2, "end": 5.8},
+            {"word": "então.", "start": 9.0, "end": 9.4}]});
+        let s = parse_segments(&v).unwrap();
+        assert_eq!(s[0].no_speech, 0.25);
+        let txt = |i: usize| s[i].words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>();
+        // "tudo." começa dentro do 1º trecho e termina depois dele; "então." está fora de todos e vai ao mais próximo
+        assert_eq!(txt(0), vec!["Oi", "tudo."]);
+        assert_eq!(txt(1), vec!["Certo", "então."]);
+    }
+
+    #[test]
+    fn trecho_que_perdeu_as_palavras_para_o_vizinho_nao_repete_o_texto() {
+        // "Sim." tem tempo dentro do 1º trecho: o 2º fica sem palavra e sairia de novo pelo texto dele
+        let v = json!({"segments": [
+            {"start": 0.0, "end": 2.0, "text": "Oi tudo."},
+            {"start": 2.0, "end": 2.2, "text": "Sim."}],
+            "words": [
+            {"word": "Oi", "start": 0.1, "end": 0.5},
+            {"word": "tudo.", "start": 0.6, "end": 1.2},
+            {"word": "Sim.", "start": 1.6, "end": 1.9}]});
+        let s = parse_segments(&v).unwrap();
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), vec!["Oi", "tudo.", "Sim."]);
+    }
+
+    #[test]
     fn erro_da_api_vira_mensagem_curta() {
         assert_eq!(short_error(r#"{"error":{"message":"model_not_found"}}"#), "model_not_found");
     }
@@ -192,7 +273,7 @@ mod tests {
         let (base, srv) = serve(vec![limite, Reply::ok(ok)]);
         let g = Groq::with_base("  gsk_teste ", &base);
         let r = g.transcribe(b"AUDIO", "b.opus", "pt", None).unwrap();
-        assert_eq!(r, vec![SttSegment { start: 1.0, end: 2.0, text: "Oi".into() }]);
+        assert_eq!(r, vec![SttSegment { start: 1.0, end: 2.0, text: "Oi".into(), no_speech: 0.0, words: vec![] }]);
         let seen = srv.join().unwrap();
         assert_eq!(seen.len(), 2, "uma repetição");
         let s = &seen[1];
@@ -200,7 +281,7 @@ mod tests {
         assert!(s.header("user-agent").unwrap().starts_with("renanmeet/"));
         assert_eq!(s.header("authorization"), Some("Bearer gsk_teste"));
         let body = String::from_utf8_lossy(&s.body);
-        for t in ["name=\"model\"\r\n\r\nwhisper-large-v3", "name=\"language\"\r\n\r\npt", "verbose_json", "AUDIO"] {
+        for t in ["name=\"model\"\r\n\r\nwhisper-large-v3", "name=\"language\"\r\n\r\npt", "verbose_json", "name=\"timestamp_granularities[]\"\r\n\r\nword", "name=\"timestamp_granularities[]\"\r\n\r\nsegment", "AUDIO"] {
             assert!(body.contains(t), "faltou {t}");
         }
     }
