@@ -10,7 +10,8 @@ mod trace;
 mod tray;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -105,7 +106,9 @@ struct Current {
 }
 
 enum Msg {
-    Importing,
+    /// arquivos escolhidos no seletor (vazio = cancelou)
+    Picked(Vec<PathBuf>),
+    Importing(usize),
     Imported(Result<Meeting, String>),
     Enrolled(Result<(), String>),
     UpdateChecked { manual: bool, res: Result<Option<update::Release>, String> },
@@ -141,6 +144,10 @@ struct Ctx {
     audio_loading: Option<(String, Arc<player::Conversion>)>,
     audio_pending: Option<(f64, bool)>,
     children: HashMap<String, Child>,
+    /// importadas esperando a vez de processar (uma por vez: cada processo usa centenas de MB)
+    process_queue: VecDeque<String>,
+    /// áudios soltos ou escolhidos, esperando o diálogo de importação
+    import_files: Vec<PathBuf>,
     cur: Option<Current>,
     lines: Rc<VecModel<Line>>,
     meetings: Rc<VecModel<MeetingRow>>,
@@ -159,6 +166,10 @@ struct Ctx {
 
 use meet_core::export::duration_text;
 use meet_core::minutes::mmss as fmt_time;
+
+fn file_names(paths: &[PathBuf]) -> String {
+    paths.iter().map(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()).collect::<Vec<_>>().join(", ")
+}
 
 fn color(i: i64) -> Color {
     let (r, g, b) = PALETTE[(i.max(0) as usize) % PALETTE.len()];
@@ -372,6 +383,56 @@ impl Ctx {
         self.refresh_list();
         if self.cur.as_ref().map(|c| c.meeting.id.as_str()) == Some(id) {
             self.load_current(id);
+        }
+    }
+
+    /// Junta áudios (do seletor ou soltos na janela) e abre o diálogo que pergunta o modo.
+    fn add_import(&mut self, paths: Vec<PathBuf>) {
+        let (ok, skipped): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| sys::is_audio(p));
+        if !skipped.is_empty() {
+            self.toast(&format!("Ignorado (não é áudio): {}", file_names(&skipped)));
+        }
+        for p in ok {
+            if !self.import_files.contains(&p) {
+                self.import_files.push(p);
+            }
+        }
+        if self.import_files.is_empty() {
+            return;
+        }
+        let ui = self.ui();
+        let n = self.import_files.len();
+        ui.set_imp_title(if n == 1 { "Importar áudio".to_string() } else { format!("Importar {n} áudios") }.into());
+        ui.set_imp_files(file_names(&self.import_files).into());
+        if !ui.get_imp_dialog() {
+            ui.set_imp_people("".into());
+            ui.set_imp_dialog(true);
+        }
+    }
+
+    fn confirm_import(&mut self) {
+        let ui = self.ui();
+        ui.set_imp_dialog(false);
+        let files = std::mem::take(&mut self.import_files);
+        let mode = if ui.get_imp_online() { "online" } else { "presencial" };
+        let people = ui.get_imp_people().trim().parse::<u32>().ok().filter(|n| *n >= 1);
+        let tx = self.tx.clone();
+        let _ = tx.send(Msg::Importing(files.len()));
+        // em fila, fora da thread da interface: converter 1 h de áudio leva segundos
+        std::thread::spawn(move || {
+            for path in files {
+                let r = Db::open(&db_path()).and_then(|db| pipeline::import(&db, &path, mode, None, people));
+                let _ = tx.send(Msg::Imported(r.map_err(|e| format!("{e:#}"))));
+            }
+        });
+    }
+
+    /// Processa já, ou entra na fila se outra reunião estiver processando.
+    fn queue_process(&mut self, id: &str) {
+        if self.children.is_empty() {
+            self.start_process(id);
+        } else {
+            self.process_queue.push_back(id.into());
         }
     }
 
@@ -706,10 +767,11 @@ impl Ctx {
         }
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Importing => self.toast("Importando… (pode levar um pouco)"),
+                Msg::Picked(paths) => self.add_import(paths),
+                Msg::Importing(n) => self.toast(&if n == 1 { "Importando… (pode levar um pouco)".to_string() } else { format!("Importando {n} áudios… (um por vez)") }),
                 Msg::Imported(Ok(m)) => {
                     self.refresh_list();
-                    self.start_process(&m.id);
+                    self.queue_process(&m.id);
                     self.select(&m.id);
                 }
                 Msg::Imported(Err(e)) => self.toast(&format!("Importação falhou: {e}")),
@@ -772,6 +834,15 @@ impl Ctx {
         let done: Vec<String> = self.children.iter_mut().filter_map(|(id, c)| matches!(c.try_wait(), Ok(Some(_)) | Err(_)).then(|| id.clone())).collect();
         for id in &done {
             self.children.remove(id);
+        }
+        if self.children.is_empty() {
+            // apagada ou já processada à mão enquanto esperava: pula
+            while let Some(next) = self.process_queue.pop_front() {
+                if self.db.meeting(&next).is_ok_and(|m| m.stage == Stage::Recorded) {
+                    self.start_process(&next);
+                    break;
+                }
+            }
         }
         // o processo saiu sem fechar a reunião (morto, sem memória, queda): não deixa presa em "processando"
         for id in &done {
@@ -880,6 +951,8 @@ fn build_ctx(ui: &App, tray: Option<tray::Tray>) -> Result<Rc<RefCell<Ctx>>> {
         audio_loading: None,
         audio_pending: None,
         children: HashMap::new(),
+        process_queue: VecDeque::new(),
+        import_files: Vec::new(),
         cur: None,
         lines: Rc::new(VecModel::default()),
         meetings: Rc::new(VecModel::default()),
@@ -1084,17 +1157,40 @@ fn wire(ui: &App, ctx: &Rc<RefCell<Ctx>>) {
     on!(on_import_file, |c| {
         // o seletor de arquivo bloqueia: roda fora da thread da interface
         let tx = c.tx.clone();
-        std::thread::spawn(move || match sys::pick_audio() {
-            Ok(Some(path)) => {
-                let _ = tx.send(Msg::Importing);
-                let r = Db::open(&db_path()).and_then(|db| pipeline::import(&db, &path, "online", None, None));
-                let _ = tx.send(Msg::Imported(r.map_err(|e| format!("{e:#}"))));
-            }
-            Ok(None) => {}
-            Err(e) => {
-                let _ = tx.send(Msg::Imported(Err(format!("{e:#}"))));
-            }
+        std::thread::spawn(move || {
+            let msg = match sys::pick_audio() {
+                Ok(paths) => Msg::Picked(paths),
+                Err(e) => Msg::Imported(Err(format!("{e:#}"))),
+            };
+            let _ = tx.send(msg);
         });
+    });
+    on!(on_confirm_import, |c| c.confirm_import());
+    on!(on_cancel_import, |c| {
+        c.import_files.clear();
+        c.ui().set_imp_dialog(false);
+    });
+}
+
+/// Áudio arrastado do gerenciador de arquivos para a janela vira importação (Windows e X11;
+/// o winit 0.30 ainda não entrega arquivos soltos no Wayland puro).
+fn accept_dropped_files(ui: &App, ctx: &Rc<RefCell<Ctx>>) {
+    use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+    let tx = ctx.borrow().tx.clone();
+    let weak = ui.as_weak();
+    ui.window().on_winit_window_event(move |_, ev| {
+        let Some(ui) = weak.upgrade() else { return EventResult::Propagate };
+        match ev {
+            WindowEvent::HoveredFile(_) => ui.set_drop_hover(true),
+            WindowEvent::HoveredFileCancelled => ui.set_drop_hover(false),
+            // um evento por arquivo; o diálogo vai juntando os que chegam
+            WindowEvent::DroppedFile(p) => {
+                ui.set_drop_hover(false);
+                let _ = tx.send(Msg::Picked(vec![p.clone()]));
+            }
+            _ => {}
+        }
+        EventResult::Propagate
     });
 }
 
@@ -1124,6 +1220,7 @@ fn run_ui() -> Result<()> {
     let ctx = build_ctx(&ui, tray)?;
 
     wire(&ui, &ctx);
+    accept_dropped_files(&ui, &ctx);
 
     let timer = slint::Timer::default();
     {

@@ -62,6 +62,14 @@ rodar com `PULSE_SINK=rm_bench_null` e depois `pactl unload-module $M`.
 Algo na casa de 100 ms ou mais numa dessas linhas é regressão: lista sem `ListView`, recarga inteira do detalhe ou trabalho pesado na thread da UI.
 Não use `animation-tick()` em indicador de andamento: redesenha a janela a cada quadro enquanto ele estiver visível.
 
+## Importar (seletor e arrastar)
+- Seletor: Importar (240,33) abre o zenity com `--multiple`; `ctrl+l`, digitar a pasta, Enter, `ctrl+a`, Enter → diálogo "Importar N áudios".
+- Arrastar no Xvfb (tela 1600×800 para caber a origem ao lado): `DISPLAY=:97 python3 tools/testaudio/arrastar.py a.wav b.wav notas.txt &` abre um botão GTK em (1300,100);
+  `xdotool mousemove 1400 160 mousedown 1 sleep 0.2 mousemove 1370 170 sleep 0.2`, depois movimentos com `sleep 0.15` até ~(700,400): aparece "Solte para importar"; `mouseup 1` → diálogo com os áudios e aviso "Ignorado (não é áudio): notas.txt".
+- Diálogo: Online/Presencial e nº de participantes valem para todos os arquivos; Cancelar não cria nada.
+- Depois de Importar: uma reunião por arquivo, a 1ª processa e as outras ficam "na fila" (`stage=recorded`) até a anterior terminar (com chave falsa, todas terminam em "falhou" com 401, uma depois da outra).
+- No Wayland puro o winit 0.30 não entrega arquivo solto: só dá para provar no X11 e no Windows.
+
 ## Armadilhas
 - Clicar em "Começar a gravar" no desktop grava o microfone de verdade: pare na hora e apague a reunião de teste.
 - Antes de reabrir, encerre pelo PID guardado ao iniciar (`kill $PID`; o app fica na bandeja ao fechar a janela). Nunca mate por nome.
