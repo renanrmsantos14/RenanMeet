@@ -4,7 +4,6 @@
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde::Deserialize;
 use serde_json::{json, Value};
 
 const BASE: &str = "https://api.groq.com/openai/v1";
@@ -13,20 +12,18 @@ pub const STT_MODEL: &str = "whisper-large-v3";
 pub const CHAT_MODEL: &str = "openai/gpt-oss-120b";
 const MAX_TRIES: u32 = 4;
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SttSegment {
     pub start: f64,
     pub end: f64,
     pub text: String,
     /// Probabilidade de o trecho ser silêncio (a Groq manda `no_speech_prob`); ausente vira 0.
-    #[serde(default)]
     pub no_speech: f64,
     /// Palavras do trecho com tempo próprio; vazio quando a resposta não traz `words`.
-    #[serde(default)]
     pub words: Vec<SttWord>,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SttWord {
     pub start: f64,
     pub end: f64,
@@ -180,6 +177,7 @@ fn parse_segments(v: &Value) -> Result<Vec<SttSegment>> {
     // As palavras vêm soltas no topo da resposta: cada uma vai para o trecho com mais sobreposição
     // de tempo e, sem sobreposição, para o trecho mais próximo.
     if let Some(words) = v["words"].as_array() {
+        let mut placed = 0usize;
         for w in words {
             let (Some(start), Some(end)) = (w["start"].as_f64(), w["end"].as_f64()) else { continue };
             let end = end.max(start); // tempo invertido não pode virar duração negativa adiante
@@ -194,7 +192,13 @@ fn parse_segments(v: &Value) -> Result<Vec<SttSegment>> {
             });
             if let Some(seg) = best {
                 seg.words.push(SttWord { start, end, text: text.to_string() });
+                placed += 1;
             }
+        }
+        // Trecho que ficou sem palavra enquanto as palavras cobrem todo o texto: as dele foram para
+        // o vizinho (tempos desencontrados). Mantê-lo repetiria o texto na transcrição.
+        if placed > 0 && placed >= out.iter().map(|s| s.text.split_whitespace().count()).sum::<usize>() {
+            out.retain(|s| !s.words.is_empty());
         }
     }
     Ok(out)
@@ -239,6 +243,21 @@ mod tests {
         // "tudo." começa dentro do 1º trecho e termina depois dele; "então." está fora de todos e vai ao mais próximo
         assert_eq!(txt(0), vec!["Oi", "tudo."]);
         assert_eq!(txt(1), vec!["Certo", "então."]);
+    }
+
+    #[test]
+    fn trecho_que_perdeu_as_palavras_para_o_vizinho_nao_repete_o_texto() {
+        // "Sim." tem tempo dentro do 1º trecho: o 2º fica sem palavra e sairia de novo pelo texto dele
+        let v = json!({"segments": [
+            {"start": 0.0, "end": 2.0, "text": "Oi tudo."},
+            {"start": 2.0, "end": 2.2, "text": "Sim."}],
+            "words": [
+            {"word": "Oi", "start": 0.1, "end": 0.5},
+            {"word": "tudo.", "start": 0.6, "end": 1.2},
+            {"word": "Sim.", "start": 1.6, "end": 1.9}]});
+        let s = parse_segments(&v).unwrap();
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), vec!["Oi", "tudo.", "Sim."]);
     }
 
     #[test]

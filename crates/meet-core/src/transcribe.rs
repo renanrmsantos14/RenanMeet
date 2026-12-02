@@ -123,6 +123,11 @@ fn word_span(w: &SttWord) -> (f64, f64) {
     (w.start.max(w.end - MAX_WORD_SECS), w.end)
 }
 
+/// Texto termina com `.?!…`; aspas ou parêntese fechando depois do ponto (`certo."`) também.
+fn ends_sentence(t: &str) -> bool {
+    t.trim_end_matches(['"', '\'', '”', '’', '»', ')', ']']).ends_with(['.', '?', '!', '…'])
+}
+
 /// Quebra o trecho em frases: depois de palavra com `.?!…` no fim ou de pausa ≥ `PAUSE_SECS`.
 fn phrases(s: &SttSegment) -> Vec<Phrase> {
     if s.words.is_empty() {
@@ -140,7 +145,7 @@ fn phrases(s: &SttSegment) -> Vec<Phrase> {
         p.end = end;
         p.parts.push((start, end));
         let pause = s.words.get(i + 1).is_some_and(|n| word_span(n).0 - end >= PAUSE_SECS);
-        if pause || w.text.ends_with(['.', '?', '!', '…']) {
+        if pause || ends_sentence(&w.text) {
             out.extend(cur.take());
         }
     }
@@ -174,10 +179,11 @@ fn speaker(p: &Phrase, voice: &[Span]) -> Option<i64> {
     })
 }
 
-/// Cola o falante em cada frase. Dentro de um trecho do Whisper, a quebra só fica quando os dois
-/// lados são de pessoas diferentes: senão é a mesma linha (abreviação como "Dr." ou pausa de quem
-/// pensa), e o lado sem voz não conta no tempo. Linha sem falante e com `no_speech` ≥
-/// `NO_SPEECH_DROP` é alucinação do Whisper e é descartada.
+/// Cola o falante em cada frase. Dentro de um trecho do Whisper, frases seguidas da mesma pessoa
+/// viram uma linha (abreviação como "Dr." ou pausa de quem pensa). Frase sem voz só se cola no
+/// vizinho quando a anterior ficou sem ponto final (palavra esticada sobre o silêncio), e o lado sem
+/// voz não conta no tempo; frase completa sem voz fica numa linha sem falante. Linha sem falante e
+/// com `no_speech` ≥ `NO_SPEECH_DROP` é alucinação do Whisper e é descartada.
 pub fn attribute(segs: &[SttSegment], voice: &[Span]) -> Vec<Segment> {
     let mut out = Vec::new();
     for s in segs {
@@ -185,7 +191,7 @@ pub fn attribute(segs: &[SttSegment], voice: &[Span]) -> Vec<Segment> {
         for p in phrases(s) {
             let cluster = speaker(&p, voice);
             match lines.last_mut() {
-                Some(prev) if prev.cluster == cluster || prev.cluster.is_none() || cluster.is_none() => {
+                Some(prev) if prev.cluster == cluster || ((prev.cluster.is_none() || cluster.is_none()) && !ends_sentence(&prev.text)) => {
                     if prev.cluster.is_none() && cluster.is_some() {
                         prev.start = p.start;
                     }
@@ -284,12 +290,30 @@ mod tests {
     }
 
     #[test]
+    fn ponto_antes_de_aspas_fecha_a_frase() {
+        let w = [("Ele", 0.0, 0.3), ("disse", 0.3, 0.6), ("\"sim.\"", 0.6, 1.0), ("Certo.", 1.2, 1.6)];
+        let s = com_palavras(stt(0.0, 2.0, "Ele disse \"sim.\" Certo."), 0.0, &w);
+        assert_eq!(textos(&attribute(&[s], &[sp(0.0, 1.1, 0), sp(1.1, 2.0, 1)])), vec![("Ele disse \"sim.\"", Some(0)), ("Certo.", Some(1))]);
+    }
+
+    #[test]
     fn palavra_solta_no_silencio_volta_para_a_frase() {
         // o Whisper pôs a 1ª palavra segundos antes da fala: a linha começa onde há voz
         let s = com_palavras(stt(30.0, 47.18, "Boa tarde."), 0.3, &[("Boa", 36.4, 42.5), ("tarde.", 46.3, 47.3)]);
         let r = attribute(&[s], &[sp(46.27, 47.35, 0)]);
         assert_eq!(textos(&r), vec![("Boa tarde.", Some(0))]);
         assert_eq!((r[0].start, r[0].end), (46.3, 47.3));
+    }
+
+    #[test]
+    fn frase_completa_sem_voz_fica_na_propria_linha() {
+        let w = [("Certo.", 0.0, 0.5), ("Vamos", 5.0, 5.4), ("começar.", 5.4, 6.0)];
+        let s = com_palavras(stt(0.0, 6.0, "Certo. Vamos começar."), 0.1, &w);
+        assert_eq!(textos(&attribute(&[s], &[sp(0.0, 0.6, 0)])), vec![("Certo.", Some(0)), ("Vamos começar.", None)]);
+        // na ordem inversa também
+        let w = [("Vamos", 0.0, 0.4), ("começar.", 0.4, 1.0), ("Certo.", 5.0, 5.5)];
+        let s = com_palavras(stt(0.0, 6.0, "Vamos começar. Certo."), 0.1, &w);
+        assert_eq!(textos(&attribute(&[s], &[sp(4.9, 5.6, 0)])), vec![("Vamos começar.", None), ("Certo.", Some(0))]);
     }
 
     #[test]

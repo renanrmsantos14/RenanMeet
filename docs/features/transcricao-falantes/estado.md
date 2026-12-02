@@ -7,7 +7,7 @@
 - Protótipo: sem protótipo (não muda tela)
 - Go: 01/12/2026 21:10 por Renan (clique no card do Go)
 - PROD: ainda não
-- Atualizado: 02/12/2026
+- Atualizado: 01/12/2026
 
 ## Origem: auditoria de uma reunião real (01/12/2026, 77 s, presencial, 2 falantes)
 O áudio e o texto da reunião não entram no repo. Só os números:
@@ -32,8 +32,8 @@ O áudio e o texto da reunião não entram no repo. Só os números:
 | 01/12/2026 | CI de PR no mesmo PR da feature | Hoje só existe o release manual | Renan |
 | 01/12/2026 | Não cortar o silêncio antes de enviar; corrigir depois com a separação de vozes | Mesmo com tempo por palavra o Whisper estica a 1ª palavra sobre o silêncio (36,4–46,8 s); cortar o áudio arrisca perder fala baixa | Claude, confirmado pelo Renan no Go |
 | 01/12/2026 | A pausa entre palavras só separa a frase quando os dois lados são de falantes diferentes | Na reunião real a pausa de 0,8 s partia "Bom dia" em duas linhas e deixava a 1ª palavra solta no silêncio | Claude |
-| 02/12/2026 | Captura em modo bruto sai do diff e da spec | A medição refutou a hipótese: com o modo bruto ativo o piso continua em −84 dBFS e os agudos iguais. O filtro está abaixo da camada que o modo bruto desliga (provável: processamento do próprio dispositivo ou do fabricante, Dell com Waves e Realtek) | Claude, pela regra de prova; Renan pode reabrir |
-| 02/12/2026 | CI: fica o da `main` (PR #19) | Conflito de arquivo novo dos dois lados; o da `main` cobre o cenário 8 | Claude |
+| 01/12/2026 | Captura em modo bruto sai do diff e da spec | A medição refutou a hipótese: com o modo bruto ativo o piso continua em −84 dBFS e os agudos iguais. O filtro está abaixo da camada que o modo bruto desliga (provável: processamento do próprio dispositivo ou do fabricante, Dell com Waves e Realtek) | Claude, pela regra de prova; Renan pode reabrir |
+| 01/12/2026 | CI: fica o da `main` (PR #19) | Conflito de arquivo novo dos dois lados; o da `main` cobre o cenário 8 | Claude |
 | 01/12/2026 | Limite do trecho curto fica em 0,8 s | Os três limites deram o mesmo resultado no áudio real: a impressão de voz já recusa menos de 1 s, então trecho de 0,8–1,0 s caía no vizinho sem aviso (era o terceiro turno trocado) | Claude |
 
 ## Tarefas e provas

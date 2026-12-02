@@ -1,6 +1,7 @@
 //! Reagrupamento das vozes por trecho: tira a impressão de cada trecho de fala, subtrai a
 //! média da gravação (remove o efeito comum de sala/microfone) e agrupa por ligação média.
-//! É o único clustering de verdade da análise; o Sherpa só entrega os trechos de fala.
+//! É o único clustering de verdade da análise; o Sherpa entrega os trechos de fala e, para os
+//! trechos curtos demais para a impressão de voz, o falante que serve de desempate (`short_label`).
 
 use anyhow::Result;
 
