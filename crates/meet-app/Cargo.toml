@@ -1,6 +1,6 @@
 [package]
 name = "meet-app"
-version = "0.0.8"
+version = "0.0.9"
 edition = "2021"
 publish = false
 description = "RenanMeet: aplicativo de desktop (Slint)"
