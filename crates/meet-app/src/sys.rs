@@ -14,7 +14,7 @@ pub fn pick_audio() -> Result<Option<PathBuf>> {
         .output()
         .map_err(|_| anyhow!("instale o zenity para escolher arquivos"))?;
     #[cfg(windows)]
-    let out = Command::new("powershell")
+    let out = hidden("powershell")
         .args(["-NoProfile", "-Command", "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Filter='Áudio|*.opus;*.ogg;*.wav;*.m4a;*.mp3;*.flac;*.aac;*.mp4'; if($d.ShowDialog() -eq 'OK'){$d.FileName}"])
         .output()?;
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -32,13 +32,19 @@ fn autostart_file() -> PathBuf {
     dirs::config_dir().unwrap_or_default().join("autostart").join("renanmeet.desktop")
 }
 
-/// `reg.exe` sem abrir janela de console (o app não tem console próprio)
+/// Programa de console (powershell, reg) sem abrir janela de terminal: o app não tem console próprio,
+/// então sem esta flag o Windows cria um a cada chamada.
 #[cfg(windows)]
-fn reg() -> Command {
+fn hidden(program: &str) -> Command {
     use std::os::windows::process::CommandExt;
-    let mut c = Command::new("reg");
+    let mut c = Command::new(program);
     c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     c
+}
+
+#[cfg(windows)]
+fn reg() -> Command {
+    hidden("reg")
 }
 
 pub fn autostart_enabled() -> bool {
