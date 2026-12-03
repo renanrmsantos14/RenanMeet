@@ -1,6 +1,6 @@
 [package]
 name = "meet-core"
-version = "0.0.12"
+version = "0.0.13"
 edition = "2021"
 publish = false
 description = "Núcleo do RenanMeet: captura, Opus, diarização, transcrição e ata"
