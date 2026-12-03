@@ -1261,3 +1261,59 @@ export component App inherits Window {
         }
     }
 }
+
+// Popup da atualização (`renanmeet --update-splash`, outro processo): a animação de tools/splash
+// (quadros trocados pelo Rust) com o andamento escrito pelo app que está se atualizando.
+export component UpdateSplash inherits Window {
+    title: "Atualizando o RenanMeet";
+    icon: Icons.logo;
+    width: 480px;
+    height: 300px;
+    no-frame: true;
+    always-on-top: true;
+    background: #0f1115;
+    default-font-family: "Inter";
+    in property <image> frame;
+    in property <string> status: "Preparando a atualização…";
+    // 0..1; negativo = sem total conhecido (a faixa corre)
+    in property <float> progress: -1;
+    // quadro atual: move a faixa sem animation-tick (os quadros já redesenham a janela)
+    in property <int> tick;
+    callback dismiss();
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.frame;
+        image-fit: cover;
+    }
+    Text {
+        y: 252px;
+        width: parent.width;
+        horizontal-alignment: center;
+        text: root.status;
+        color: #8b93a1;
+        font-size: 12px;
+        font-weight: 500;
+    }
+    Rectangle {
+        x: 0;
+        y: parent.height - 4px;
+        width: parent.width;
+        height: 4px;
+        background: #ffffff14;
+        clip: true;
+        Rectangle {
+            property <length> run: parent.width * 0.3;
+            x: root.progress >= 0 ? 0 : -self.run + mod(root.tick, 45) / 45 * (parent.width + self.run);
+            width: root.progress >= 0 ? parent.width * min(1, root.progress) : self.run;
+            height: parent.height;
+            background: @linear-gradient(90deg, #6f9bff 0%, #3d6bf0 100%);
+            animate width { duration: 200ms; }
+        }
+    }
+    // um clique guarda o popup (se a janela nova nunca aparecer, ninguém precisa de gerenciador de tarefas)
+    TouchArea {
+        clicked => { root.dismiss(); }
+    }
+}

@@ -23,6 +23,9 @@ Baixe o executável da última versão em [Releases](https://github.com/renanrms
 com `parec`/`paplay` (PipeWire ou PulseAudio) e `zenity`; depois `chmod +x renanmeet-linux-x86_64`. O app consulta o GitHub 60 s depois de abrir e a cada 6 h;
 em Ajustes → Atualização há "Verificar agora" e "Atualizar e reiniciar". Só troca o executável se a assinatura minisign
 do `SHA256SUMS` bater com a chave embutida e o sha256 do arquivo conferir.
+Enquanto baixa e troca o executável, um popup animado (logo, andamento e barra) fica no lugar da janela e some quando a
+versão nova abre; a animação é `crates/meet-app/assets/splash.webp`, gerada por `python3 tools/splash/make_splash.py`
+(cena em `tools/splash/scene.html`, Chromium headless e Pillow). Não há instalador: o executável é único.
 
 ## Desenvolver
 

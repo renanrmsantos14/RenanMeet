@@ -5,6 +5,7 @@
 #[cfg(feature = "bench")]
 mod bench;
 mod player;
+mod splash;
 mod sys;
 mod trace;
 mod tray;
@@ -45,6 +46,9 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("process") {
         return process_headless(args.get(2).ok_or_else(|| anyhow!("uso: renanmeet process <id>"))?);
+    }
+    if args.get(1).map(String::as_str) == Some(splash::ARG) {
+        return splash::run(&args);
     }
     #[cfg(feature = "bench")]
     if args.get(1).map(String::as_str) == Some("bench") {
@@ -720,9 +724,26 @@ impl Ctx {
             return self.toast("Termine a gravação e o processamento antes de atualizar.");
         }
         self.ui().set_update_busy(true);
+        // popup animado no lugar da janela até a versão nova abrir (sem ele, a janela fica e mostra "atualizando")
+        let v = rel.version.clone();
+        splash::set_state(&format!("Baixando a v{v} · 0%"), Some(0.0));
+        if splash::launch().is_some() {
+            let _ = self.ui().hide();
+        } else {
+            splash::clear();
+        }
         let (tx, dir) = (self.tx.clone(), data_dir().join("tmp"));
         std::thread::spawn(move || {
-            let r = Updater::new().download(&rel, &dir).map_err(|e| format!("{e:#}"));
+            let mut last = 0;
+            let r = Updater::new()
+                .download_with(&rel, &dir, |done, total| {
+                    let pct = (done * 100).checked_div(total).unwrap_or(0).min(100);
+                    if pct != last {
+                        last = pct;
+                        splash::set_state(&format!("Baixando a v{v} · {pct}%"), Some(pct as f32 / 100.0));
+                    }
+                })
+                .map_err(|e| format!("{e:#}"));
             let _ = tx.send(Msg::UpdateReady(r));
         });
     }
@@ -804,15 +825,24 @@ impl Ctx {
                         if let Ok(p) = &r {
                             let _ = std::fs::remove_file(p);
                         }
+                        splash::clear();
+                        bring_to_front(&ui);
                         self.toast("Termine a gravação e o processamento antes de atualizar.");
                         continue;
                     }
+                    let v = self.update.as_ref().map(|u| u.version.clone()).unwrap_or_default();
+                    splash::set_state(&format!("Instalando a v{v}…"), None);
                     match r.map_err(|e| anyhow!(e)).and_then(|p| update::apply(&p)) {
                         Ok(exe) => {
+                            splash::set_state(&format!("Abrindo a v{v}…"), None);
                             self.restart_exe = Some(exe);
                             let _ = slint::quit_event_loop();
                         }
-                        Err(e) => self.toast(&format!("Atualização falhou: {e:#}")),
+                        Err(e) => {
+                            splash::clear();
+                            bring_to_front(&ui);
+                            self.toast(&format!("Atualização falhou: {e:#}"));
+                        }
                     }
                 }
                 Msg::AudioReady { conv, res } => self.audio_prepared(conv, res),
@@ -1273,6 +1303,8 @@ fn run_ui() -> Result<()> {
         ui.show()?;
         trace::step("mostrou a janela", t);
     }
+    // veio de uma atualização: a janela nova está aí, o popup pode sair
+    splash::clear();
     if has_tray && !ctx.borrow().tray.as_ref().map(|t| t.hotkey_ok).unwrap_or(false) {
         ctx.borrow_mut().toast("Atalho global indisponível neste sistema; use a bandeja.");
     }

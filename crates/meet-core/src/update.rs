@@ -99,6 +99,11 @@ impl Updater {
 
     /// Baixa o executável novo para `dir` e só o devolve se a assinatura e o sha256 conferirem.
     pub fn download(&self, rel: &Release, dir: &Path) -> Result<PathBuf> {
+        self.download_with(rel, dir, |_, _| {})
+    }
+
+    /// Como [`Self::download`], avisando o andamento: `progress(baixados, total)` (total 0 quando o servidor não informa).
+    pub fn download_with(&self, rel: &Release, dir: &Path, progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
         let sums = self.text(&rel.sums_url)?;
         let sig = self.text(&rel.sig_url)?;
         let pk = minisign_verify::PublicKey::from_base64(&self.pubkey).map_err(|e| anyhow!("chave pública inválida: {e}"))?;
@@ -116,7 +121,7 @@ impl Updater {
 
         fs::create_dir_all(dir)?;
         let out = dir.join(format!("renanmeet-{}.novo", rel.version));
-        let r = self.fetch_to(&rel.bin_url, &out, &expected);
+        let r = self.fetch_to(&rel.bin_url, &out, &expected, progress);
         if r.is_err() {
             let _ = fs::remove_file(&out);
         }
@@ -129,8 +134,10 @@ impl Updater {
         Ok(s)
     }
 
-    fn fetch_to(&self, url: &str, out: &Path, expected: &str) -> Result<()> {
-        let mut rd = self.agent.get(url).call().context("baixar o executável")?.into_reader().take(MAX_BIN + 1);
+    fn fetch_to(&self, url: &str, out: &Path, expected: &str, mut progress: impl FnMut(u64, u64)) -> Result<()> {
+        let resp = self.agent.get(url).call().context("baixar o executável")?;
+        let size = resp.header("Content-Length").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0).min(MAX_BIN);
+        let mut rd = resp.into_reader().take(MAX_BIN + 1);
         let mut f = File::create(out)?;
         let (mut hash, mut buf, mut total) = (Sha256::new(), vec![0u8; 64 * 1024], 0u64);
         loop {
@@ -141,6 +148,7 @@ impl Updater {
             total += n as u64;
             hash.update(&buf[..n]);
             f.write_all(&buf[..n])?;
+            progress(total, size);
         }
         if total > MAX_BIN {
             bail!("o executável baixado é grande demais");
@@ -273,8 +281,10 @@ mod tests {
         let rel = up.latest("0.0.1").unwrap().expect("há versão nova");
         assert_eq!((rel.version.as_str(), rel.notes.as_str()), ("9.9.9", "notas"));
         let dir = tmp("ok");
-        let p = up.download(&rel, &dir).unwrap();
+        let mut seen = Vec::new();
+        let p = up.download_with(&rel, &dir, |d, t| seen.push((d, t))).unwrap();
         assert_eq!(fs::read(&p).unwrap(), bin);
+        assert_eq!(seen.last(), Some(&(bin.len() as u64, bin.len() as u64)), "o andamento termina em 100%");
         let _ = fs::remove_dir_all(dir);
     }
 
