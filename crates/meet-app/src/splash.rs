@@ -111,7 +111,13 @@ pub fn run(args: &[String]) -> Result<()> {
         }
     });
     ui.show()?;
-    center(&ui);
+    // a janela nativa só existe depois que o laço de eventos começa
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(30), move || {
+        if let Some(ui) = weak.upgrade() {
+            center(&ui);
+        }
+    });
     slint::run_event_loop_until_quit()?;
     stop.store(true, Ordering::Relaxed);
     Ok(())
