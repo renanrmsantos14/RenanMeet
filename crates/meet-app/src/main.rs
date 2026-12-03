@@ -734,14 +734,15 @@ impl Ctx {
             ui.set_toast("".into());
             self.toast_until = None;
         }
+        if std::fs::remove_file(show_request_path()).is_ok() {
+            bring_to_front(&ui);
+        }
         for cmd in self.tray.as_ref().map(|t| t.poll()).unwrap_or_default() {
             match cmd {
-                tray::Cmd::Show => {
-                    let _ = ui.show();
-                }
+                tray::Cmd::Show => bring_to_front(&ui),
                 tray::Cmd::ToggleRecord if self.rec.is_some() => self.stop_record(),
                 tray::Cmd::ToggleRecord => {
-                    let _ = ui.show();
+                    bring_to_front(&ui);
                     self.open_record();
                 }
                 tray::Cmd::Quit => {
@@ -1194,15 +1195,31 @@ fn accept_dropped_files(ui: &App, ctx: &Rc<RefCell<Ctx>>) {
     });
 }
 
+/// Arquivo que uma segunda instância cria para pedir à aberta que mostre a janela.
+fn show_request_path() -> PathBuf {
+    data_dir().join("mostrar.req")
+}
+
+/// Mostra a janela, tira do minimizado e pede foco (escondida na bandeja ou atrás de outras).
+fn bring_to_front(ui: &App) {
+    use slint::winit_030::WinitWindowAccessor;
+    let _ = ui.show();
+    ui.window().set_minimized(false);
+    ui.window().with_winit_window(|w| w.focus_window());
+}
+
 fn run_ui() -> Result<()> {
     std::fs::create_dir_all(data_dir())?;
     trace::start();
     // instância única: um segundo app resetaria as reuniões em processamento do primeiro
     let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(data_dir().join("app.lock"))?;
     if lock.try_lock().is_err() {
-        eprintln!("O RenanMeet já está aberto (veja a bandeja do sistema).");
+        // clicou no ícone com o app já aberto (talvez escondido na bandeja): pede à instância aberta que mostre a janela
+        let _ = std::fs::write(show_request_path(), b"");
+        eprintln!("O RenanMeet já está aberto; trazendo a janela para a frente.");
         return Ok(());
     }
+    let _ = std::fs::remove_file(show_request_path());
     update::cleanup_old();
     // áudio cru do player que sobrou de uma sessão anterior (o app fechou com ele preparado)
     if let Ok(rd) = std::fs::read_dir(data_dir().join("tmp")) {
