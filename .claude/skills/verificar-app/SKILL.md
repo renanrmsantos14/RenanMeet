@@ -49,6 +49,10 @@ Nunca grave reunião real: dados de demonstração com Groq falsa e áudio sint�
    Copiar o binário para outra pasta e abrir com `RENANMEET_UPDATE_BASE=http://127.0.0.1:8765`; Ajustes → "Verificar agora" mostra "Versão 9.9.9 disponível",
    "Atualizar e reiniciar" troca o executável (sobra `renanmeet.old`) e o arquivo-prova aparece. Hash adulterado e chave errada: `cargo test -p meet-core update`.
    Durante gravação, cadastro de voz ou processamento o app recusa atualizar.
+   Popup da atualização: durante o download a janela some e entra o popup (`--update-splash`, cópia do exe em
+   `$TMPDIR/renanmeet-atualizacao`) com "Baixando a vX · N%"; ele fecha quando a versão nova abre (apaga `atualizando.txt` da
+   pasta de dados) ou, se falhar, a janela volta com o aviso. Só o popup: `printf 'Baixando a v9.9.9 · 42%%\n0.42\n' > /tmp/est.txt;
+   target/debug/renanmeet --update-splash --estado=/tmp/est.txt` (apagar o arquivo fecha; clique também). Animação: `cargo test -p meet-app splash`.
 10. Windows: sem toolchain MSVC aqui, o app não é compilado nem testado — diga isso no PR.
 
 ## Desempenho (medição sem tela)

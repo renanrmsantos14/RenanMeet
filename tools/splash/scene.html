@@ -1,0 +1,129 @@
+<!doctype html>
+<!-- Cena do popup de atualização do RenanMeet (tools/splash/make_splash.py a renderiza quadro a quadro).
+     O logo (assets/logo.svg) "fala": as cinco barras sobem e descem como voz, ondas saem do ladrilho.
+     A faixa de baixo (y > 240) fica lisa: o app escreve ali o andamento e a barra de progresso.
+     ?scale=2&fps=30&post=1 renderiza e envia os quadros; sem post, toca ao vivo (prévia). -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>RenanMeet · atualização</title>
+<style>
+  @font-face { font-family: Inter; font-weight: 800; src: url(Inter-ExtraBold.ttf); }
+  @font-face { font-family: Inter; font-weight: 600; src: url(Inter-SemiBold.ttf); }
+  html, body { margin: 0; background: #0f1115; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const W = 480, H = 300;          // tamanho lógico da janela do app
+const LOOP = 3.2;                // segundos; o fim emenda no começo
+const BG = "#0f1115", TEXT = "#e9ecf1", MUTED = "#8b93a1";
+const q = new URLSearchParams(location.search);
+const S = Number(q.get("scale") || 2), FPS = Number(q.get("fps") || 30), POST = q.get("post") === "1";
+const cv = document.getElementById("c");
+cv.width = W * S; cv.height = H * S;
+cv.style.width = W + "px"; cv.style.height = H + "px";
+const g = cv.getContext("2d");
+
+// ladrilho do logo: 64 unidades do SVG viram TILE px
+const TILE = 96, CX = W / 2, CY = 96;
+const U = TILE / 64, X0 = CX - TILE / 2, Y0 = CY - TILE / 2;
+// barras do logo: x, largura 6, centro vertical e altura de repouso (unidades do SVG)
+const BARS = [[13, 32, 32], [22, 30, 16], [29, 35, 14], [36, 30, 16], [45, 32, 32]];
+// cada barra mistura senoides de frequência inteira: o laço fecha sem salto
+const MOVE = [[1, 0.0, 3, 1.1], [2, 0.9, 5, 2.3], [3, 2.1, 2, 0.4], [2, 3.0, 4, 1.7], [1, 1.6, 3, 2.8]];
+const TAU = Math.PI * 2;
+
+function rr(x, y, w, h, r) {
+  g.beginPath();
+  g.roundRect(x, y, w, h, r);
+}
+
+function frame(t) {               // t em [0, 1)
+  const a = t * TAU;
+  g.setTransform(S, 0, 0, S, 0, 0);
+  g.fillStyle = BG;
+  g.fillRect(0, 0, W, H);
+
+  // brilho azul atrás do logo, respirando com a voz
+  const breath = 0.5 + 0.5 * Math.sin(a * 2);
+  const glow = g.createRadialGradient(CX, CY, 8, CX, CY, 150);
+  glow.addColorStop(0, `rgba(91,140,255,${0.20 + 0.08 * breath})`);
+  glow.addColorStop(1, "rgba(91,140,255,0)");
+  g.fillStyle = glow;
+  g.fillRect(0, 0, W, H);
+
+  // ondas: três contornos do ladrilho que crescem e somem
+  for (let k = 0; k < 3; k++) {
+    const p = (t * 2 + k / 3) % 1;
+    const grow = 4 + p * 30, alpha = 0.5 * Math.pow(1 - p, 1.8);
+    g.strokeStyle = `rgba(111,155,255,${alpha})`;
+    g.lineWidth = 1.6;
+    rr(X0 - grow, Y0 - grow, TILE + grow * 2, TILE + grow * 2, 15 * U + grow * 0.9);
+    g.stroke();
+  }
+
+  // ladrilho com sombra azul
+  g.save();
+  g.shadowColor = "rgba(61,107,240,0.55)";
+  g.shadowBlur = 28;
+  g.shadowOffsetY = 8;
+  const tile = g.createLinearGradient(X0, Y0, X0 + TILE, Y0 + TILE);
+  tile.addColorStop(0, "#6f9bff");
+  tile.addColorStop(1, "#3d6bf0");
+  g.fillStyle = tile;
+  rr(X0, Y0, TILE, TILE, 15 * U);
+  g.fill();
+  g.restore();
+  // reflexo sutil no topo
+  const shine = g.createLinearGradient(0, Y0, 0, Y0 + TILE * 0.6);
+  shine.addColorStop(0, "rgba(255,255,255,0.18)");
+  shine.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = shine;
+  rr(X0, Y0, TILE, TILE, 15 * U);
+  g.fill();
+
+  // barras falando
+  g.fillStyle = "#fff";
+  BARS.forEach(([x, cy, h0], i) => {
+    const [f1, p1, f2, p2] = MOVE[i];
+    const v = 0.5 * Math.sin(a * f1 + p1) + 0.3 * Math.sin(a * f2 + p2) + 0.2 * Math.sin(a * 6 + i);
+    const h = Math.max(6, Math.min(40, h0 * (1 + 0.42 * v)));
+    rr(X0 + x * U, Y0 + (cy - h / 2) * U, 6 * U, h * U, 3 * U);
+    g.fill();
+  });
+
+  // nome
+  g.textAlign = "center";
+  g.textBaseline = "alphabetic";
+  g.font = "800 30px Inter";
+  g.fillStyle = TEXT;
+  g.fillText("RenanMeet", CX, 208);
+  g.font = "600 12px Inter";
+  g.fillStyle = MUTED;
+  g.letterSpacing = "2px";
+  g.fillText("ATUALIZANDO", CX, 230);
+  g.letterSpacing = "0px";
+}
+
+async function render() {
+  await document.fonts.load("800 30px Inter");
+  await document.fonts.load("600 12px Inter");
+  const n = Math.round(LOOP * FPS);
+  if (!POST) {
+    const t0 = performance.now();
+    const tick = (now) => { frame(((now - t0) / 1000 / LOOP) % 1); requestAnimationFrame(tick); };
+    return requestAnimationFrame(tick);
+  }
+  for (let i = 0; i < n; i++) {
+    frame(i / n);
+    await fetch(`/frame?i=${i}`, { method: "POST", body: cv.toDataURL("image/png") });
+  }
+  await fetch("/done", { method: "POST" });
+}
+render();
+</script>
+</body>
+</html>
