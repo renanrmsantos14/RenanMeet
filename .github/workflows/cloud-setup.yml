@@ -1,0 +1,53 @@
+# Prova o preparo da VM cloud (scripts/cloud-setup.sh + hook SessionStart) num Ubuntu 24.04 de verdade:
+# instala os pacotes de sistema com sudo, roda o hook duas vezes e confere o cargo fetch.
+# O ci.yml só dispara com mudança em crates/assets/Cargo; este cobre os arquivos do ambiente cloud.
+name: Ambiente cloud
+
+on:
+  pull_request:
+    paths: [scripts/cloud-setup.sh, .claude/hooks/**, .claude/settings.json, .github/workflows/cloud-setup.yml]
+  push:
+    branches: [main]
+    paths: [scripts/cloud-setup.sh, .claude/hooks/**, .claude/settings.json, .github/workflows/cloud-setup.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sintaxe
+        run: |
+          bash -n scripts/cloud-setup.sh
+          bash -n .claude/hooks/session-start.sh
+          python3 -c 'import json;json.load(open(".claude/settings.json"))'
+      - name: Hook, 1ª execução
+        env:
+          CLAUDE_CODE_REMOTE: "true"
+          CLAUDE_PROJECT_DIR: ${{ github.workspace }}
+          CLAUDE_ENV_FILE: ${{ runner.temp }}/env
+          CLOUD_SETUP_LOG: ${{ runner.temp }}/hook.log
+        run: |
+          out="$(bash .claude/hooks/session-start.sh)"
+          echo "$out"
+          [ "$out" = "[cloud-setup] Pronto." ] || { tail -30 "$CLOUD_SETUP_LOG"; exit 1; }
+          grep -q '.cargo/bin' "$CLAUDE_ENV_FILE"
+      - name: Hook, 2ª execução (idempotente)
+        env:
+          CLAUDE_CODE_REMOTE: "true"
+          CLAUDE_PROJECT_DIR: ${{ github.workspace }}
+          CLOUD_SETUP_LOG: ${{ runner.temp }}/hook.log
+        run: |
+          out="$(bash .claude/hooks/session-start.sh)"
+          echo "$out"
+          [ "$out" = "[cloud-setup] Pronto." ]
+      - name: Fora da nuvem o hook não faz nada
+        run: '[ -z "$(CLAUDE_PROJECT_DIR=$PWD bash .claude/hooks/session-start.sh)" ]'
+      - name: Pacotes de sistema instalados
+        run: dpkg -s libasound2-dev libdbus-1-dev libxdo-dev libfontconfig1-dev pkg-config >/dev/null

@@ -5,7 +5,7 @@ description: "Verifica o preparo da VM das sessões cloud do Claude Code: hook S
 # Verificar ambiente cloud (RenanMeet)
 
 ## Cobre
-- `scripts/cloud-setup.sh`, `scripts/testa-cloud-setup.sh`, `.claude/hooks/session-start.sh`, `.claude/settings.json` (hook `startup|resume`, timeout 600 s), seção "Ambiente cloud" do `CLAUDE.md`.
+- `.github/workflows/cloud-setup.yml` (prova no Ubuntu 24.04 do GitHub, com sudo e apt), `scripts/cloud-setup.sh`, `scripts/testa-cloud-setup.sh`, `.claude/hooks/session-start.sh`, `.claude/settings.json` (hook `startup|resume`, timeout 600 s), seção "Ambiente cloud" do `CLAUDE.md`.
 - Como funciona: o ambiente "Padrão" tem setup script vazio; o hook roda `cloud-setup.sh` só com `CLAUDE_CODE_REMOTE=true` (log em `/tmp/cloud-setup.log`, ou `$CLOUD_SETUP_LOG`). O script instala os pacotes do job `linux` do `ci.yml` (precisa de root ou `sudo -n`), exige cargo ≥ 1.85 (senão instala o stable pelo rustup em `~/.cargo/bin`), grava PATH e `CARGO_PROFILE_*_DEBUG=0` no `$CLAUDE_ENV_FILE`, faz `cargo fetch --locked` e `cargo metadata --offline`. Não compila.
 - Ao mudar os pacotes do `ci.yml` (job linux), mude `PKGS` em `scripts/cloud-setup.sh`.
 
