@@ -2,3 +2,4 @@
 - verificar-diarizacao | crates/meet-core/src/voice/**, crates/meet-core/src/bin/meetcli.rs, tools/testaudio/** | DER, voz conhecida, tempo e RAM da análise
 - verificar-transcricao | crates/meet-core/src/{groq,transcribe,minutes,gaps,pipeline,db,export,models,secrets,clock}.rs, crates/meet-core/src/bin/meetcli.rs, crates/meet-core/examples/seed_lacunas.rs, tools/testaudio/e2e.sh, tools/testaudio/groq_mock.py, tools/testaudio/fixtures/** | Groq, ata, "Ficou no ar", banco FTS5, wiki, ponta a ponta
 - verificar-app | crates/meet-app/**, crates/meet-core/src/update.rs, tools/versao.py, .github/workflows/** | janela Slint, ata/"Ficou no ar"/transcrição/player, vozes, ajustes, gravar, bandeja, atalho, atualização, RAM
+- verificar-ambiente-cloud | .github/workflows/cloud-setup.yml, scripts/cloud-setup.sh, scripts/testa-cloud-setup.sh, .claude/hooks/**, .claude/settings.json, CLAUDE.md | preparo da VM cloud: pacotes, Rust, cargo fetch, hook SessionStart
